@@ -1,0 +1,57 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+antenv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Azure
+.azure/
+applogs/
+deploy_pkg/
+*.zip
+
+# Next.js
+web/.next/
+web/node_modules/
+web/out/
+
+# Built static files (regenerate with: cd web && npx next build && cp -r out ../static)
+static/
+
+# Data files
+data.xlsx
+uploads/
+output/
+*.xlsx
+
+# Environment & secrets
+.env
+local.settings.json
+
+# Streamlit (legacy)
+.streamlit/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Test cache
+.pytest_cache/
+
+# Logs
+*.log

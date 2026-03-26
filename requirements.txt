@@ -1,0 +1,12 @@
+azure-functions
+azure-identity
+openpyxl
+pandas
+openai
+python-dotenv
+jinja2
+fastapi
+uvicorn
+gunicorn
+httpx
+python-multipart

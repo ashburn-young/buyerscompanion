@@ -1,0 +1,14 @@
+web/
+output/
+.streamlit/
+__pycache__/
+tests/
+.pytest_cache/
+node_modules/
+.next/
+*.zip
+applogs/
+uploads/
+m365-copilot/
+dashboard.py
+startup.txt

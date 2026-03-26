@@ -1,0 +1,121 @@
+openapi: 3.0.3
+info:
+  title: Buyer Companion Agent API
+  version: "3.0"
+  description: AI-powered Monday Review pipeline for retail buyers with inventory position, configurable analysis, and file upload
+servers:
+  - url: https://buyercomp-api.azurewebsites.net
+paths:
+  /api/upload:
+    post:
+      operationId: UploadWorkbook
+      summary: Upload a vendor workbook for analysis
+      description: Upload an .xlsx vendor workbook to use as the data source for the Monday Review pipeline.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: The .xlsx vendor workbook file
+      responses:
+        "200":
+          description: Upload successful with file path for pipeline use
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  path:
+                    type: string
+                  filename:
+                    type: string
+                  size:
+                    type: integer
+  /api/run:
+    post:
+      operationId: RunMondayReview
+      summary: Run the full Monday Review analysis pipeline
+      description: Ingests vendor data, ranks Top/Bottom SKUs, calculates chase orders, recommends RTV/markdown actions, computes inventory position, generates action sheets, and drafts plain-text emails.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                workbook_path:
+                  type: string
+                  description: Path to uploaded workbook (from /api/upload). Uses default if omitted.
+                top_n:
+                  type: integer
+                  default: 5
+                  description: Number of top SKUs per subcategory
+                bottom_n:
+                  type: integer
+                  default: 5
+                  description: Number of bottom SKUs per subcategory
+                wos_rtv_threshold:
+                  type: number
+                  default: 20.0
+                  description: WOS threshold for RTV recommendation
+                chase_weeks:
+                  type: integer
+                  default: 4
+                  description: Chase horizon in weeks
+      responses:
+        "200":
+          description: Full pipeline results including analysis, inventory position, rollup, and drafted emails
+          content:
+            application/json:
+              schema:
+                type: object
+  /api/chat:
+    post:
+      operationId: ChatWithBuyerCompanion
+      summary: Ask a follow-up question about the analysis
+      description: Ask questions about specific SKUs, subcategories, inventory position, chase orders, RTV/markdown actions, or category revenue. The AI has access to full pipeline data including item-level inventory.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - question
+              properties:
+                question:
+                  type: string
+                  description: The question to ask
+                history:
+                  type: array
+                  items:
+                    type: object
+                  description: Previous conversation messages
+      responses:
+        "200":
+          description: AI-generated answer in plain text (no markdown)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  answer:
+                    type: string
+  /api/download-actions:
+    get:
+      operationId: DownloadActionSheets
+      summary: Download the action sheets Excel workbook
+      description: Returns the latest generated action sheets as an Excel file with per-subcategory tabs
+      responses:
+        "200":
+          description: Excel workbook with per-subcategory action sheets
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary

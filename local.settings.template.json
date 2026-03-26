@@ -1,0 +1,14 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "python",
+    "FOUNDRY_BASE_URL": "",
+    "OPENAI_MODEL": "gpt-4o",
+    "GRAPH_CLIENT_ID": "",
+    "GRAPH_CLIENT_SECRET": "",
+    "GRAPH_TENANT_ID": "",
+    "DATA_SOURCE_PATH": "",
+    "TEAMS_WEBHOOK_URL": ""
+  }
+}

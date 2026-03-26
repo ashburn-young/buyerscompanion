@@ -1,0 +1,38 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.17/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.17",
+  "version": "1.0.0",
+  "id": "buyer-companion-agent-00000000",
+  "developer": {
+    "name": "Buyer Companion",
+    "websiteUrl": "https://buyercomp-web.azurewebsites.net",
+    "privacyUrl": "https://buyercomp-web.azurewebsites.net/privacy",
+    "termsOfUseUrl": "https://buyercomp-web.azurewebsites.net/terms"
+  },
+  "name": {
+    "short": "Buyer Companion",
+    "full": "Buyer Companion - AI Merchandising Assistant"
+  },
+  "description": {
+    "short": "AI-powered Monday Review for retail buyers",
+    "full": "Buyer Companion automates the Monday morning review workflow for retail merchandising buyers. It analyzes vendor sales data, identifies chase opportunities and exit actions (RTV/markdown), generates action sheets, and drafts communications — all powered by Azure AI Foundry."
+  },
+  "icons": {
+    "color": "icon-color.png",
+    "outline": "icon-outline.png"
+  },
+  "accentColor": "#2563EB",
+  "copilotAgents": {
+    "declarativeAgents": [
+      {
+        "id": "buyerCompanion",
+        "file": "declarativeAgent.json"
+      }
+    ]
+  },
+  "permissions": ["identity", "messageTeamMembers"],
+  "validDomains": [
+    "buyercomp-api.azurewebsites.net",
+    "buyercomp-web.azurewebsites.net"
+  ]
+}

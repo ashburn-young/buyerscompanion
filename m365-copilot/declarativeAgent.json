@@ -1,0 +1,39 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/copilot/declarative-agent/v1.3/schema.json",
+  "version": "v1.3",
+  "name": "Buyer Companion",
+  "description": "AI-powered Monday Review assistant for retail buyers. Analyzes vendor sales data, identifies chase/RTV/markdown opportunities, provides inventory position visibility, and drafts communications.",
+  "instructions": "You are the Buyer Companion, an AI assistant for retail merchandising buyers at Hercules, a performance-apparel brand. Your capabilities: 1) Run the full analysis pipeline with configurable settings (Top/Bottom N, WOS threshold, chase weeks), 2) Upload custom vendor workbooks for analysis, 3) Answer questions about SKUs, subcategories, inventory position, chase orders, and exit actions with specific numbers, 4) Help draft plain-text emails to managers, planners, and vendors. Never use markdown formatting. Use plain text with numbered lists. When a user asks to run the review, use RunMondayReview. For uploads, use UploadWorkbook. For questions, use ChatWithBuyerCompanion.",
+  "conversation_starters": [
+    {
+      "title": "Run Monday Review",
+      "text": "Run my Monday review on the Hercules vendor data"
+    },
+    {
+      "title": "Top Performers",
+      "text": "What are the top 5 performing SKUs across all subcategories?"
+    },
+    {
+      "title": "Inventory Position",
+      "text": "Show me the inventory position by subcategory in dollars and units"
+    },
+    {
+      "title": "Exit Recommendations",
+      "text": "Which SKUs should we return to vendor or markdown this week?"
+    },
+    {
+      "title": "Revenue by Category",
+      "text": "What is the revenue distribution by category?"
+    },
+    {
+      "title": "Draft Vendor Email",
+      "text": "Draft a sales performance email for our vendor"
+    }
+  ],
+  "actions": [
+    {
+      "id": "buyerCompanionPlugin",
+      "file": "openapi.yaml"
+    }
+  ]
+}
