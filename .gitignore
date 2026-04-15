@@ -46,6 +46,14 @@ local.settings.json
 # Streamlit (legacy)
 .streamlit/
 
+# Azure deploy artifacts
+.azure/
+deploy-now.ps1
+startup.txt
+
+# M365 Agents Toolkit project (scaffolded separately)
+Buyer Companion/
+
 # OS files
 .DS_Store
 Thumbs.db

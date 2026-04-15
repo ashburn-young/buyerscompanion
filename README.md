@@ -55,50 +55,75 @@ All powered by **gpt-4o on Azure AI Foundry** with **Entra ID authentication** (
 
 ## Architecture
 
+### Reference Architecture Diagram
+
 ```
-                               BUYER COMPANION AGENT
-    ┌──────────────────────────────────────────────────────────────────────┐
-    │                                                                      │
-    │  ┌────────────┐   ┌─────────────┐   ┌───────────────────────────┐   │
-    │  │  Scheduler  │──>│    Data      │──>│     Analysis Engine       │   │
-    │  │  (Weekly)   │   │  Ingestion   │   │                           │   │
-    │  └────────────┘   │  + Upload    │   │  1. Top/Bottom Ranker     │   │
-    │                    └─────────────┘   │  2. Chase Calculator      │   │
-    │                                      │  3. RTV/MD Recommender    │   │
-    │                                      │  4. Subcategory Rollup    │   │
-    │  ┌──────────────────────────┐        │  5. Action Sheet Gen      │   │
-    │  │  Configuration Panel     │        └───────────┬───────────────┘   │
-    │  │  - Top/Bottom N (1-20)   │                    │                   │
-    │  │  - WOS Threshold (15-30) │                    ▼                   │
-    │  │  - Chase Weeks (2-8)     │   ┌────────────────────────────────┐   │
-    │  │  - Upload Workbook       │   │    Output Layer                │   │
-    │  └──────────────────────────┘   │                                │   │
-    │                                  │  ┌──────────┐ ┌────────────┐  │   │
-    │                                  │  │  Action   │ │   Email    │  │   │
-    │                                  │  │  Sheets   │ │  Drafter   │  │   │
-    │                                  │  │  (Excel)  │ │  (gpt-4o)  │  │   │
-    │                                  │  └──────────┘ └────────────┘  │   │
-    │                                  │                                │   │
-    │                                  │  ┌──────────┐ ┌────────────┐  │   │
-    │                                  │  │ Inventory │ │   Chat     │  │   │
-    │                                  │  │ Position  │ │ Assistant  │  │   │
-    │                                  │  │  View     │ │ (gpt-4o)  │  │   │
-    │                                  │  └──────────┘ └────────────┘  │   │
-    │                                  └───────────┬───────────────────┘   │
-    │                                              │                       │
-    │                                              ▼                       │
-    │                         ┌─────────────────────────────────────┐      │
-    │                         │    Human-in-the-Loop Gate           │      │
-    │                         │    (Review, Edit, Approve/Reject)   │      │
-    │                         └─────────────────┬───────────────────┘      │
-    └───────────────────────────────────────────┼──────────────────────────┘
-                                                │
-                    ┌───────────────────────────┼───────────────────────┐
-                    ▼                           ▼                       ▼
-            ┌──────────────┐          ┌──────────────┐         ┌──────────────┐
-            │  Excel /     │          │   Outlook    │         │    Teams     │
-            │  OneDrive    │          │   (Email)    │         │   (Chat)     │
-            └──────────────┘          └──────────────┘         └──────────────┘
+┌─────────────────────────────────────────────────────────────────────────────────┐
+│                           BUYER COMPANION AGENT                                 │
+│                     Azure App Service (B1 Linux Container)                      │
+│  ┌───────────────────────────────────────────────────────────────────────────┐  │
+│  │                                                                           │  │
+│  │  ┌─────────────┐     ┌──────────────────────────────────────────────┐    │  │
+│  │  │   Next.js    │     │           FastAPI Backend (Python 3.13)      │    │  │
+│  │  │  Frontend    │     │                                              │    │  │
+│  │  │  (Static)    │     │  /api/upload   → Workbook Ingestion          │    │  │
+│  │  │             │     │  /api/run      → 7-Step Analysis Pipeline    │    │  │
+│  │  │  Tailwind   │     │  /api/results  → Cached Results              │    │  │
+│  │  │  Recharts   │     │  /api/chat     → AI Chat (gpt-4o)           │    │  │
+│  │  │  7 Tabs     │     │  /api/download → Action Sheet Excel          │    │  │
+│  │  │             │     │  /api/health   → Health Check                │    │  │
+│  │  └──────┬──────┘     └───────────┬──────────────────────────────────┘    │  │
+│  │         │ HTTP                   │                                       │  │
+│  │         └─────────┬──────────────┘                                       │  │
+│  │                   │                                                       │  │
+│  │    ┌──────────────▼──────────────────────────────────────────┐            │  │
+│  │    │              Analysis Engine (Pandas + openpyxl)         │            │  │
+│  │    │                                                          │            │  │
+│  │    │  1. ranker.py       → Top/Bottom N per subcategory       │            │  │
+│  │    │  2. chase.py        → Chase orders + A/B/C priority      │            │  │
+│  │    │  3. rtv_markdown.py → RTV/Markdown with $ impact         │            │  │
+│  │    │  4. rollup.py       → Subcategory decision summary       │            │  │
+│  │    │  5. action_sheets.py → Formatted Excel workbooks         │            │  │
+│  │    │                                                          │            │  │
+│  │    └──────────────────────────────────────────────────────────┘            │  │
+│  │                                                                           │  │
+│  └───────────────────────────────────────────────────────────────────────────┘  │
+│                                                                                 │
+└─────────┬───────────────────────────┬───────────────────────────────┬───────────┘
+          │                           │                               │
+          ▼                           ▼                               ▼
+┌─────────────────┐   ┌───────────────────────────┐   ┌───────────────────────┐
+│ Azure Container │   │    Azure AI Foundry        │   │    Microsoft Entra ID │
+│ Registry (ACR)  │   │                            │   │                       │
+│                 │   │  Model: gpt-4o             │   │  DefaultAzureCredential│
+│ buyercompacr    │   │  Project: generaluse-5255  │   │  System Managed       │
+│ .azurecr.io     │   │                            │   │  Identity (no keys)   │
+│                 │   │  ┌──────────────────────┐  │   │                       │
+│ Image:          │   │  │  7 AI Foundry Agents  │  │   └───────────────────────┘
+│ buyercomp:latest│   │  │  ─────────────────── │  │
+└─────────────────┘   │  │  1. SKU Ranker        │  │   ┌───────────────────────┐
+                      │  │  2. Chase Advisor      │  │   │  M365 Copilot Agent   │
+                      │  │  3. RTV/MD Advisor     │  │   │  (Declarative Agent)  │
+                      │  │  4. Rollup Builder     │  │   │                       │
+                      │  │  5. Email Drafter      │  │   │  @BuyerCompanion      │
+                      │  │  6. Chat Assistant     │  │   │  in Teams / Outlook   │
+                      │  │  7. Inventory Analyst  │  │   │                       │
+                      │  └──────────────────────┘  │   └───────────────────────┘
+                      └────────────────────────────┘
+```
+
+### Data Flow
+
+```
+Vendor Excel     Upload      Ingestion &     Analysis        AI Drafting     Human Review
+  (.xlsx)    ───────────>   Normalization  ───────────>     & Chat Q&A    ───────────>
+                                │                               │                │
+                        ┌───────▼───────┐              ┌───────▼───────┐   ┌────▼─────┐
+                        │ Validate cols │              │  gpt-4o       │   │ Approve  │
+                        │ Normalize %   │              │  Email draft  │   │ Edit     │
+                        │ Compute WOS   │              │  Chat answers │   │ Reject   │
+                        │ Calc GM%      │              │  Plain text   │   │ Send     │
+                        └───────────────┘              └───────────────┘   └──────────┘
 ```
 
 ### Technology Stack
@@ -106,14 +131,14 @@ All powered by **gpt-4o on Azure AI Foundry** with **Entra ID authentication** (
 | Layer | Technology | Purpose |
 |-------|-----------|---------|
 | **AI Model** | Azure AI Foundry (gpt-4o) | Email drafting, chat Q&A, analysis reasoning |
-| **Auth** | Entra ID (DefaultAzureCredential) | Zero API keys — managed identity + CLI auth |
-| **API Backend** | FastAPI + Uvicorn (Python 3.13) | REST endpoints, pipeline orchestration |
+| **Auth** | Microsoft Entra ID (DefaultAzureCredential) | Zero API keys — system managed identity |
+| **API Backend** | FastAPI + Gunicorn + Uvicorn (Python 3.13) | REST endpoints, pipeline orchestration |
 | **Frontend** | Next.js 15 + Tailwind CSS + Recharts | Static export served from FastAPI |
-| **UI Components** | shadcn/ui-style (custom Tailwind) | Cards, badges, tabs, data tables, charts |
 | **Analysis** | Pandas + openpyxl | Deterministic calculations (no LLM for math) |
-| **Hosting** | Azure App Service (Linux B1) | Single app serves API + static frontend |
+| **Container** | Docker + Azure Container Registry | Reproducible builds, fast deploys |
+| **Hosting** | Azure App Service (Linux B1 Container) | Single container serves API + frontend |
 | **AI Agents** | Azure AI Foundry Assistants API | 7 specialized agents for each pipeline step |
-| **M365 Integration** | Declarative Agent + OpenAPI Plugin | Copilot-ready with Teams app manifest |
+| **M365 Integration** | Declarative Copilot Agent + OpenAPI Plugin | `@BuyerCompanion` in Teams/Outlook |
 
 ---
 
@@ -470,29 +495,36 @@ All configurable from the web UI's settings panel (gear icon).
 |----------|------|---------|
 | `rg-buyercomp` | Resource Group | Sweden Central |
 | `plan-buyercomp` | App Service Plan | Linux B1 |
-| `buyercomp-api` | App Service | Python 3.13, serves API + static frontend |
-| Managed Identity | System-assigned | Cognitive Services User role for AI Foundry access |
+| `buyercomp-api` | App Service | Container mode, serves API + static frontend |
+| `buyercompacr` | Container Registry | Basic SKU, admin enabled |
+| Managed Identity | System-assigned | Cognitive Services User role for AI Foundry |
 
-### Deploy Commands
+### Deploy Commands (Container)
 
 ```bash
-# Build the frontend
+# 1. Build the frontend
 cd web && npx next build
-cp -r out ../static
+cd ..
+rm -rf static && cp -r web/out static
 
-# Deploy to Azure (from buyer-companion-agent/ directory)
-az webapp up --name buyercomp-api --resource-group rg-buyercomp \
-  --plan plan-buyercomp --runtime "PYTHON|3.13" --sku B1
+# 2. Build and push Docker image
+docker build -t buyercompacr.azurecr.io/buyercomp:latest .
+az acr login --name buyercompacr
+docker push buyercompacr.azurecr.io/buyercomp:latest
 
-# Restart after deployment
+# 3. Restart to pull new image
 az webapp restart --name buyercomp-api --resource-group rg-buyercomp
 ```
 
-### Startup Command
+### App Service Settings
 
-```
-python -m uvicorn api:app --host 0.0.0.0 --port 8000 --timeout-keep-alive 120
-```
+| Setting | Value |
+|---------|-------|
+| `WEBSITES_PORT` | `8000` |
+| `WEBSITES_ENABLE_APP_SERVICE_STORAGE` | `false` |
+| `FOUNDRY_BASE_URL` | AI Foundry endpoint URL |
+| `OPENAI_MODEL` | `gpt-4o` |
+| Startup Command | `gunicorn api:app --bind 0.0.0.0:8000 --timeout 600 --workers 2 --worker-class uvicorn.workers.UvicornWorker` |
 
 ---
 

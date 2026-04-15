@@ -275,10 +275,6 @@ export default function Home() {
                   Buyer Companion
                 </h1>
               </div>
-              <p className="text-gray-400 text-sm max-w-md">
-                AI-powered Monday Review — Chase winners, exit losers, protect margin.
-                Powered by <span className="text-indigo-600 font-medium">gpt-4o</span> on Azure AI Foundry.
-              </p>
             </div>
 
             <div className="flex items-center gap-3">
@@ -457,7 +453,7 @@ export default function Home() {
 
       {/* ── Footer ───────────────────────────────────────── */}
       <footer className="mt-12 border-t border-gray-200 py-6 text-center text-xs text-gray-400">
-        Buyer Companion Agent &middot; Powered by Azure AI Foundry (gpt-4o) &middot; Entra ID Auth &middot; Next.js + Tailwind CSS
+        Buyer Companion Agent &middot; Designed &amp; Made with ❤️ by Your Microsoft RCG Industry Advisors and SE Community | Powered by Mighty Azure Data &amp; AI Services
       </footer>
     </div>
   );
@@ -516,10 +512,6 @@ function EmptyState({ onRun, loading }: { onRun: () => void; loading: boolean })
       {/* Architecture visual */}
       <div className="mb-8 text-center">
         <h2 className="text-2xl font-bold text-gray-900 mb-2">Monday Review Pipeline</h2>
-        <p className="text-gray-400 max-w-lg mx-auto">
-          Automates analysis of Hercules vendor data — from raw Excel to chase orders,
-          exit actions, and AI-drafted emails — in seconds.
-        </p>
       </div>
 
       <div className="grid gap-3 md:grid-cols-7 mb-8">

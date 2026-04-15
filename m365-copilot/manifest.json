@@ -1,13 +1,13 @@
 {
-  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.17/MicrosoftTeams.schema.json",
-  "manifestVersion": "1.17",
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.19/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.19",
   "version": "1.0.0",
-  "id": "buyer-companion-agent-00000000",
+  "id": "25258fed-1f99-4c00-bea6-890ec7fa9138",
   "developer": {
     "name": "Buyer Companion",
-    "websiteUrl": "https://buyercomp-web.azurewebsites.net",
-    "privacyUrl": "https://buyercomp-web.azurewebsites.net/privacy",
-    "termsOfUseUrl": "https://buyercomp-web.azurewebsites.net/terms"
+    "websiteUrl": "https://buyercomp-api.azurewebsites.net",
+    "privacyUrl": "https://buyercomp-api.azurewebsites.net/privacy",
+    "termsOfUseUrl": "https://buyercomp-api.azurewebsites.net/terms"
   },
   "name": {
     "short": "Buyer Companion",
@@ -22,17 +22,15 @@
     "outline": "icon-outline.png"
   },
   "accentColor": "#2563EB",
-  "copilotAgents": {
-    "declarativeAgents": [
+  "copilotExtensions": {
+    "declarativeCopilots": [
       {
         "id": "buyerCompanion",
         "file": "declarativeAgent.json"
       }
     ]
   },
-  "permissions": ["identity", "messageTeamMembers"],
   "validDomains": [
-    "buyercomp-api.azurewebsites.net",
-    "buyercomp-web.azurewebsites.net"
+    "buyercomp-api.azurewebsites.net"
   ]
 }

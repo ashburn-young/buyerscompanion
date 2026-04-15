@@ -12,3 +12,6 @@ uploads/
 m365-copilot/
 dashboard.py
 startup.txt
+deploy_pkg/
+Buyer Companion/
+.git/

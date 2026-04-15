@@ -1,0 +1,18 @@
+web/
+node_modules/
+.next/
+output/
+uploads/
+applogs/
+deploy_pkg/
+m365-copilot/
+Buyer Companion/
+tests/
+.streamlit/
+__pycache__/
+*.zip
+*.pyc
+.git/
+.azure/
+.env
+local.settings.json

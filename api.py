@@ -15,14 +15,15 @@ _app_dir = str(Path(__file__).parent)
 if _app_dir not in sys.path:
     sys.path.insert(0, _app_dir)
 
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import FastAPI, HTTPException, UploadFile, File, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # Add project root
-sys.path.insert(0, str(Path(__file__).parent))
+if _app_dir not in sys.path:
+    sys.path.insert(0, _app_dir)
 
 from analysis.ranker import rank_top_bottom
 from analysis.chase import calculate_chase_orders
@@ -39,21 +40,16 @@ app = FastAPI(title="Buyer Companion Agent API", version="2.0")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://localhost:3001",
-        "http://localhost:3002",
-        "http://localhost:3003",
-        "https://buyercomp-api.azurewebsites.net",
-        "https://buyercomp-web.azurewebsites.net",
-    ],
+    allow_origins=os.environ.get("CORS_ORIGINS", "http://localhost:3000,https://buyercomp-api.azurewebsites.net").split(","),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 # ── In-memory store for pipeline results ──
+import threading
 _store: dict = {}
+_store_lock = threading.RLock()
 
 DEFAULT_WORKBOOK = str(
     Path(__file__).parent / "data.xlsx"
@@ -61,17 +57,18 @@ DEFAULT_WORKBOOK = str(
 
 # Fallback to the original location for local dev
 if not Path(DEFAULT_WORKBOOK).exists():
-    _alt = Path(__file__).parent.parent / "Synthetic Merchant Excel Workbook_TESTcopy.xlsx"
-    if _alt.exists():
-        DEFAULT_WORKBOOK = str(_alt)
+    logger.warning("Default workbook not found at %s", DEFAULT_WORKBOOK)
+
+
+MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB
 
 
 class RunRequest(BaseModel):
     workbook_path: str | None = None
-    top_n: int = 5
-    bottom_n: int = 5
-    wos_rtv_threshold: float = 20.0
-    chase_weeks: int = 4
+    top_n: int = Field(5, ge=1, le=20)
+    bottom_n: int = Field(5, ge=1, le=20)
+    wos_rtv_threshold: float = Field(20.0, gt=0, le=100)
+    chase_weeks: int = Field(4, ge=1, le=52)
 
 
 class ChatRequest(BaseModel):
@@ -94,6 +91,8 @@ async def upload_workbook(file: UploadFile = File(...)):
     upload_dir.mkdir(parents=True, exist_ok=True)
     dest = upload_dir / f"upload_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
     content = await file.read()
+    if len(content) > MAX_UPLOAD_SIZE:
+        raise HTTPException(413, f"File too large (max {MAX_UPLOAD_SIZE // 1024 // 1024}MB).")
     dest.write_bytes(content)
     logger.info("Uploaded %s (%d bytes) -> %s", file.filename, len(content), dest)
     return {"path": str(dest), "filename": file.filename, "size": len(content)}
@@ -104,7 +103,15 @@ def run_pipeline(req: RunRequest):
     """Execute the full Monday review pipeline."""
     workbook_path = req.workbook_path or DEFAULT_WORKBOOK
 
-    if not Path(workbook_path).exists():
+    # Path traversal protection: ensure path is within allowed directories
+    resolved = Path(workbook_path).resolve()
+    allowed_dirs = [Path(__file__).parent.resolve(), Path(".").resolve()]
+    import tempfile
+    allowed_dirs.append(Path(tempfile.gettempdir()).resolve())
+    if not any(str(resolved).startswith(str(d)) for d in allowed_dirs):
+        raise HTTPException(400, "Invalid workbook path.")
+
+    if not resolved.exists():
         raise HTTPException(404, f"Workbook not found: {workbook_path}")
 
     cfg = AnalysisConfig(
@@ -218,7 +225,8 @@ def run_pipeline(req: RunRequest):
         "action_sheet_path": str(action_path),
     }
 
-    _store["latest"] = result
+    with _store_lock:
+        _store["latest"] = result
     return result
 
 
@@ -399,7 +407,10 @@ if _static_dir.exists():
     @app.get("/{path:path}")
     def serve_static_catch_all(path: str):
         """Serve static files, fallback to index.html for SPA routing."""
-        file_path = _static_dir / path
+        file_path = (_static_dir / path).resolve()
+        # Prevent directory traversal
+        if not str(file_path).startswith(str(_static_dir.resolve())):
+            return HTMLResponse((_static_dir / "index.html").read_text())
         if file_path.exists() and file_path.is_file():
             return FileResponse(str(file_path))
         return HTMLResponse((_static_dir / "index.html").read_text())
