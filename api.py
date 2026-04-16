@@ -1,16 +1,16 @@
 """FastAPI backend — exposes the buyer companion pipeline as REST endpoints."""
 
-from __future__ import annotations
-
 import json
 import logging
 import os
 import sys
+import threading
+import tempfile
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
-# Ensure the app directory is in Python path (needed for Azure App Service)
+# Ensure the app directory is in Python path
 _app_dir = str(Path(__file__).parent)
 if _app_dir not in sys.path:
     sys.path.insert(0, _app_dir)
@@ -20,10 +20,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-
-# Add project root
-if _app_dir not in sys.path:
-    sys.path.insert(0, _app_dir)
+from slowapi import Limiter
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+from starlette.responses import JSONResponse
 
 from analysis.ranker import rank_top_bottom
 from analysis.chase import calculate_chase_orders
@@ -32,35 +32,83 @@ from analysis.rollup import build_rollup
 from analysis.action_sheets import generate_action_sheets
 from config import AnalysisConfig, AppConfig
 from ingestion import load_vendor_workbook
+from storage import save_upload, get_upload_path, save_action_sheet, get_action_sheet_path
 
-logging.basicConfig(level=logging.INFO)
+# ── Logging & Monitoring ──────────────────────────────────────────────────────
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Buyer Companion Agent API", version="2.0")
+# Application Insights (optional — set APPLICATIONINSIGHTS_CONNECTION_STRING)
+_ai_conn = os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING")
+if _ai_conn:
+    try:
+        from opencensus.ext.azure.log_exporter import AzureLogHandler
+        logger.addHandler(AzureLogHandler(connection_string=_ai_conn))
+        logger.info("Application Insights logging enabled")
+    except ImportError:
+        logger.warning("opencensus-ext-azure not installed; App Insights disabled")
+
+# ── Configuration ─────────────────────────────────────────────────────────────
+VENDOR_NAME = os.environ.get("VENDOR_NAME", "Hercules")
+MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB
+
+DEFAULT_WORKBOOK = str(Path(__file__).parent / "data.xlsx")
+if not Path(DEFAULT_WORKBOOK).exists():
+    logger.warning("Default workbook not found at %s", DEFAULT_WORKBOOK)
+
+# ── Rate Limiting ─────────────────────────────────────────────────────────────
+limiter = Limiter(key_func=get_remote_address)
+
+# ── App Setup ─────────────────────────────────────────────────────────────────
+app = FastAPI(title="Buyer Companion Agent API", version="3.0")
+app.state.limiter = limiter
+
+@app.exception_handler(RateLimitExceeded)
+async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+    return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded. Try again later."})
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.environ.get("CORS_ORIGINS", "http://localhost:3000,https://buyercomp-api.azurewebsites.net").split(","),
+    allow_origins=os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(","),
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
-# ── In-memory store for pipeline results ──
-import threading
+# ── Session Store (thread-safe, Redis-ready) ──────────────────────────────────
 _store: dict = {}
 _store_lock = threading.RLock()
 
-DEFAULT_WORKBOOK = str(
-    Path(__file__).parent / "data.xlsx"
-)
+_redis_url = os.environ.get("REDIS_URL")
+_redis_client = None
+if _redis_url:
+    try:
+        import redis
+        _redis_client = redis.from_url(_redis_url, decode_responses=False)
+        _redis_client.ping()
+        logger.info("Redis session store connected")
+    except Exception as e:
+        logger.warning("Redis unavailable (%s), using in-memory store", e)
+        _redis_client = None
 
-# Fallback to the original location for local dev
-if not Path(DEFAULT_WORKBOOK).exists():
-    logger.warning("Default workbook not found at %s", DEFAULT_WORKBOOK)
+
+def _store_set(key: str, value: dict):
+    if _redis_client:
+        import pickle
+        _redis_client.setex(f"buyercomp:{key}", 3600, pickle.dumps(value))
+    else:
+        with _store_lock:
+            _store[key] = value
 
 
-MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB
+def _store_get(key: str) -> dict | None:
+    if _redis_client:
+        import pickle
+        data = _redis_client.get(f"buyercomp:{key}")
+        return pickle.loads(data) if data else None
+    else:
+        with _store_lock:
+            return _store.get(key)
 
 
 class RunRequest(BaseModel):
@@ -78,36 +126,44 @@ class ChatRequest(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "timestamp": datetime.now().isoformat()}
+    return {
+        "status": "ok",
+        "version": "3.0",
+        "vendor": VENDOR_NAME,
+        "timestamp": datetime.now().isoformat(),
+        "storage": "blob" if os.environ.get("AZURE_STORAGE_CONNECTION_STRING") else "local",
+        "session": "redis" if _redis_client else "memory",
+        "ai": bool(os.environ.get("FOUNDRY_BASE_URL")),
+    }
 
 
-@app.post("/api/upload")
-async def upload_workbook(file: UploadFile = File(...)):
+@app.post("/api/upload", response_model=None)
+@limiter.limit("10/hour")
+async def upload_workbook(request: Request, file: UploadFile = File(...)):
     """Upload a vendor workbook (.xlsx) for analysis."""
     if not file.filename or not file.filename.endswith(".xlsx"):
         raise HTTPException(400, "Only .xlsx files are accepted.")
-    import tempfile
-    upload_dir = Path(tempfile.gettempdir()) / "buyer_companion_uploads"
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    dest = upload_dir / f"upload_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
     content = await file.read()
     if len(content) > MAX_UPLOAD_SIZE:
         raise HTTPException(413, f"File too large (max {MAX_UPLOAD_SIZE // 1024 // 1024}MB).")
-    dest.write_bytes(content)
-    logger.info("Uploaded %s (%d bytes) -> %s", file.filename, len(content), dest)
-    return {"path": str(dest), "filename": file.filename, "size": len(content)}
+    key = save_upload(file.filename, content)
+    logger.info("Uploaded %s (%d bytes) -> %s", file.filename, len(content), key)
+    return {"path": key, "filename": file.filename, "size": len(content)}
 
 
 @app.post("/api/run")
-def run_pipeline(req: RunRequest):
+@limiter.limit("20/hour")
+def run_pipeline(request: Request, req: RunRequest):
     """Execute the full Monday review pipeline."""
     workbook_path = req.workbook_path or DEFAULT_WORKBOOK
 
-    # Path traversal protection: ensure path is within allowed directories
+    # Resolve uploaded files from storage
+    if req.workbook_path:
+        workbook_path = get_upload_path(req.workbook_path)
+
+    # Path traversal protection
     resolved = Path(workbook_path).resolve()
-    allowed_dirs = [Path(__file__).parent.resolve(), Path(".").resolve()]
-    import tempfile
-    allowed_dirs.append(Path(tempfile.gettempdir()).resolve())
+    allowed_dirs = [Path(__file__).parent.resolve(), Path(tempfile.gettempdir()).resolve()]
     if not any(str(resolved).startswith(str(d)) for d in allowed_dirs):
         raise HTTPException(400, "Invalid workbook path.")
 
@@ -143,8 +199,9 @@ def run_pipeline(req: RunRequest):
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     output_dir = Path("output")
     output_dir.mkdir(exist_ok=True)
-    action_path = output_dir / f"Hercules_Action_Sheets_{timestamp}.xlsx"
+    action_path = output_dir / f"{VENDOR_NAME}_Action_Sheets_{timestamp}.xlsx"
     generate_action_sheets(chase_df, rtv_md_df, rollup_df, action_path)
+    action_key = save_action_sheet(str(action_path))
 
     # Step 7: Draft emails
     drafted_emails = []
@@ -155,16 +212,16 @@ def run_pipeline(req: RunRequest):
             client = create_drafter(config)
             drafted_emails.append(asdict(draft_manager_email(rollup_df, chase_df, rtv_md_df, client, config)))
             drafted_emails.append(asdict(draft_planner_email(rollup_df, chase_df, client, config)))
-            drafted_emails.append(asdict(draft_vendor_email("Hercules", chase_df, rtv_md_df, client, config)))
+            drafted_emails.append(asdict(draft_vendor_email(VENDOR_NAME, chase_df, rtv_md_df, client, config)))
     except Exception as e:
         logger.warning("AI drafting failed: %s", e)
 
     if not drafted_emails:
         from comms import _template_manager_email, _template_planner_email, _template_vendor_email
         drafted_emails = [
-            {"recipient_type": "manager", "recipient_name": "Buyer Manager", "subject": "Monday Review — Hercules Weekly Performance", "body": _template_manager_email(rollup_df, chase_df, rtv_md_df)},
-            {"recipient_type": "planner", "recipient_name": "Planner", "subject": "Hercules — Chase Orders & OTB Impact", "body": _template_planner_email(rollup_df, chase_df)},
-            {"recipient_type": "vendor", "recipient_name": "Hercules", "subject": "Hercules Weekly Sales Update", "body": _template_vendor_email("Hercules", chase_df, rtv_md_df)},
+            {"recipient_type": "manager", "recipient_name": "Buyer Manager", "subject": f"Monday Review — {VENDOR_NAME} Weekly Performance", "body": _template_manager_email(rollup_df, chase_df, rtv_md_df)},
+            {"recipient_type": "planner", "recipient_name": "Planner", "subject": f"{VENDOR_NAME} — Chase Orders & OTB Impact", "body": _template_planner_email(rollup_df, chase_df)},
+            {"recipient_type": "vendor", "recipient_name": VENDOR_NAME, "subject": f"{VENDOR_NAME} Weekly Sales Update", "body": _template_vendor_email(VENDOR_NAME, chase_df, rtv_md_df)},
         ]
 
     # Compute summary stats
@@ -222,35 +279,38 @@ def run_pipeline(req: RunRequest):
         "subcat_sales": subcat_sales.to_dict(orient="records"),
         "category_revenue": category_revenue.to_dict(orient="records"),
         "inventory": inventory_df.to_dict(orient="records"),
-        "action_sheet_path": str(action_path),
+        "action_sheet_path": action_key,
     }
 
-    with _store_lock:
-        _store["latest"] = result
+    _store_set("latest", result)
     return result
 
 
 @app.get("/api/results")
 def get_results():
     """Get the latest pipeline results."""
-    if "latest" not in _store:
+    result = _store_get("latest")
+    if not result:
         raise HTTPException(404, "No pipeline results. Run the pipeline first.")
-    return _store["latest"]
+    return result
 
 
 @app.get("/api/download-actions")
 def download_actions():
     """Download the latest action sheets Excel file."""
-    if "latest" not in _store or not _store["latest"].get("action_sheet_path"):
+    result = _store_get("latest")
+    if not result or not result.get("action_sheet_path"):
         raise HTTPException(404, "No action sheets available.")
-    path = Path(_store["latest"]["action_sheet_path"])
+    local_path = get_action_sheet_path(result["action_sheet_path"])
+    path = Path(local_path)
     if not path.exists():
         raise HTTPException(404, "Action sheet file not found.")
-    return FileResponse(path, filename=path.name, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    return FileResponse(str(path), filename=path.name, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.post("/api/chat")
-def chat_endpoint(req: ChatRequest):
+@limiter.limit("60/hour")
+def chat_endpoint(request: Request, req: ChatRequest):
     """Chat with the buyer companion about the analysis."""
     data_context = _build_chat_context()
 
@@ -263,7 +323,7 @@ def chat_endpoint(req: ChatRequest):
         client = get_openai_client(config)
 
         messages = [
-            {"role": "system", "content": f"""You are the Buyer Companion AI for the Hercules performance-apparel brand.
+            {"role": "system", "content": f"""You are the Buyer Companion AI for the {VENDOR_NAME} brand.
 You help assistant buyers understand their weekly sales data and make merchandising decisions.
 
 CRITICAL: Never use markdown. No ** or * or ## or __. Plain text only. Use numbered lists for structure.
@@ -290,9 +350,9 @@ If the data doesn't have the answer, say so.
 
 
 def _build_chat_context() -> str:
-    if "latest" not in _store:
+    r = _store_get("latest")
+    if not r:
         return "No data. Run the Monday Review first."
-    r = _store["latest"]
     parts = [f"SUMMARY: {json.dumps(r['summary'])}"]
 
     sales = sorted(r.get("subcat_sales", []), key=lambda x: x.get("total_units", 0), reverse=True)
@@ -344,9 +404,9 @@ def _build_chat_context() -> str:
 
 
 def _fallback_chat(question: str) -> dict:
-    if "latest" not in _store:
+    r = _store_get("latest")
+    if not r:
         return {"answer": "Run the pipeline first to load data, then I can answer your questions."}
-    r = _store["latest"]
     s = r["summary"]
     q = question.lower()
 
@@ -362,7 +422,7 @@ def _fallback_chat(question: str) -> dict:
         return {"answer": "\n".join(lines)}
 
     if any(w in q for w in ["vendor", "brand", "supplier"]):
-        return {"answer": f"All {s['total_skus']} SKUs in this dataset are from the Hercules brand/vendor."}
+        return {"answer": f"All {s['total_skus']} SKUs in this dataset are from the {VENDOR_NAME} brand/vendor."}
 
     if any(w in q for w in ["zero chase", "no chase", "0 chase", "why 0"]):
         return {"answer": "Chase = 0 because current inventory (Units On-Hand + In-Transit) exceeds projected 4-week demand for all top SKUs. The existing pipeline covers near-term sales without new POs."}

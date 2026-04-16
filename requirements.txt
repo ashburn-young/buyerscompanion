@@ -1,5 +1,6 @@
 azure-functions
 azure-identity
+azure-storage-blob
 openpyxl
 pandas
 openai
@@ -10,3 +11,6 @@ uvicorn
 gunicorn
 httpx
 python-multipart
+slowapi
+redis
+opencensus-ext-azure
