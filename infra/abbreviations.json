@@ -1,0 +1,14 @@
+{
+  "analysisServicesServers": "as",
+  "apiManagementService": "apim-",
+  "appConfigurationStores": "appcs-",
+  "appServiceEnvironments": "ase-",
+  "appServicePlans": "plan-",
+  "cognitiveServicesAccounts": "ai-",
+  "containerRegistries": "acr",
+  "keyVaults": "kv-",
+  "managedIdentities": "id-",
+  "resourcesResourceGroups": "rg-",
+  "sitesWebApps": "app-",
+  "storageAccounts": "st"
+}
