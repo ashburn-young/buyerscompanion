@@ -1,5 +1,6 @@
 """FastAPI backend — exposes the buyer companion pipeline as REST endpoints."""
 
+import hashlib
 import json
 import logging
 import os
@@ -7,6 +8,7 @@ import sys
 import threading
 import tempfile
 import uuid
+from collections import OrderedDict
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -37,7 +39,38 @@ from ingestion import load_vendor_workbook
 from storage import save_upload, get_upload_path, save_action_sheet, get_action_sheet_path
 
 # ── Logging & Monitoring ──────────────────────────────────────────────────────
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+_LOG_FORMAT = os.environ.get("LOG_FORMAT", "text").lower()
+
+
+class _JsonLogFormatter(logging.Formatter):
+    """Minimal JSON log formatter — stdlib-only, no extra deps.
+
+    Emits one JSON object per line with timestamp, level, logger, message,
+    and optional request_id / tenant_id when set via LogRecord attributes.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:  # noqa: D401 - stdlib contract
+        payload: dict = {
+            "timestamp": datetime.utcfromtimestamp(record.created).isoformat() + "Z",
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        for attr in ("request_id", "tenant_id", "duration_ms"):
+            val = getattr(record, attr, None)
+            if val is not None:
+                payload[attr] = val
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        return json.dumps(payload, default=str)
+
+
+if _LOG_FORMAT == "json":
+    _root_handler = logging.StreamHandler()
+    _root_handler.setFormatter(_JsonLogFormatter())
+    logging.basicConfig(level=logging.INFO, handlers=[_root_handler], force=True)
+else:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
 # Application Insights (optional — set APPLICATIONINSIGHTS_CONNECTION_STRING)
@@ -62,7 +95,7 @@ if not Path(DEFAULT_WORKBOOK).exists():
 limiter = Limiter(key_func=get_remote_address)
 
 # ── App Setup ─────────────────────────────────────────────────────────────────
-app = FastAPI(title="Buyer Companion Agent API", version="3.1")
+app = FastAPI(title="Buyer Companion Agent API", version="3.2")
 app.state.limiter = limiter
 
 @app.exception_handler(RateLimitExceeded)
@@ -73,12 +106,19 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
 _cors_env = os.environ.get("CORS_ORIGINS", "").strip()
 _cors_origins = [o.strip() for o in _cors_env.split(",") if o.strip()]
 if _cors_origins:
+    # Safety: browsers reject "*" with credentials. Refuse to start in that config.
+    if "*" in _cors_origins:
+        logger.error(
+            "CORS_ORIGINS contains '*' which is unsafe with credentials=True. "
+            "Either list explicit origins or leave CORS_ORIGINS empty."
+        )
+        raise RuntimeError("CORS_ORIGINS cannot contain '*' when credentials are allowed.")
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization", "X-Request-Id"],
+        allow_headers=["Content-Type", "Authorization", "X-Request-Id", "X-Tenant-Id", "X-Api-Key"],
     )
     logger.info("CORS enabled for origins: %s", _cors_origins)
 
@@ -104,8 +144,9 @@ def require_api_key(x_api_key: str = Header(default="", alias="X-Api-Key")):
     if not x_api_key or x_api_key != _API_KEY:
         raise HTTPException(status_code=401, detail="Invalid or missing API key.")
 
-# ── Session Store (thread-safe, Redis-ready) ──────────────────────────────────
-_store: dict = {}
+# ── Session Store (thread-safe, Redis-ready, bounded LRU in-memory) ───────────
+_MAX_IN_MEMORY_SESSIONS = int(os.environ.get("MAX_IN_MEMORY_SESSIONS", "100"))
+_store: "OrderedDict[str, dict]" = OrderedDict()
 _store_lock = threading.RLock()
 
 _redis_url = os.environ.get("REDIS_URL")
@@ -124,13 +165,41 @@ if _redis_url:
 _SESSION_TTL = int(os.environ.get("SESSION_TTL_SECONDS", "3600"))
 
 
+def _resolve_tenant(request: Request | None) -> str:
+    """Return a stable tenant key for the current request.
+
+    Resolution order (first non-empty wins):
+      1. X-Tenant-Id header (explicit multi-tenant clients)
+      2. EasyAuth principal ID (from X-MS-CLIENT-PRINCIPAL-ID)
+      3. SHA-256(API_KEY)[:16] (single-tenant API-key deploys)
+      4. "default" (fallback for local/demo)
+    """
+    if request is None:
+        return "default"
+    tid = (request.headers.get("X-Tenant-Id") or "").strip()
+    if tid:
+        # Defensive: limit length and charset to avoid key-space abuse
+        return "".join(c for c in tid if c.isalnum() or c in "-_")[:64] or "default"
+    principal = (request.headers.get("X-MS-CLIENT-PRINCIPAL-ID") or "").strip()
+    if principal:
+        return principal[:64]
+    if _API_KEY:
+        return "k_" + hashlib.sha256(_API_KEY.encode("utf-8")).hexdigest()[:16]
+    return "default"
+
+
 def _store_set(key: str, value: dict):
     if _redis_client:
         # Use JSON instead of pickle to eliminate deserialization RCE risk.
         _redis_client.setex(f"buyercomp:{key}", _SESSION_TTL, json.dumps(value, default=str).encode("utf-8"))
     else:
         with _store_lock:
+            if key in _store:
+                _store.move_to_end(key)
             _store[key] = value
+            # Evict oldest entries past the cap (LRU bound)
+            while len(_store) > _MAX_IN_MEMORY_SESSIONS:
+                _store.popitem(last=False)
 
 
 def _store_get(key: str) -> dict | None:
@@ -139,7 +208,10 @@ def _store_get(key: str) -> dict | None:
         return json.loads(data) if data else None
     else:
         with _store_lock:
-            return _store.get(key)
+            val = _store.get(key)
+            if val is not None:
+                _store.move_to_end(key)
+            return val
 
 
 class RunRequest(BaseModel):
@@ -160,7 +232,7 @@ def health():
     """Liveness probe — cheap, no dependency calls. Always returns 200."""
     return {
         "status": "ok",
-        "version": "3.1",
+        "version": "3.2",
         "vendor": VENDOR_NAME,
         "timestamp": datetime.now().isoformat(),
         "storage": "blob" if (os.environ.get("AZURE_STORAGE_CONNECTION_STRING") or os.environ.get("AZURE_STORAGE_ACCOUNT")) else "local",
@@ -375,23 +447,23 @@ def run_pipeline(request: Request, req: RunRequest, _auth: None = Depends(requir
         "action_sheet_path": action_key,
     }
 
-    _store_set("latest", result)
+    _store_set(f"latest:{_resolve_tenant(request)}", result)
     return result
 
 
 @app.get("/api/results")
-def get_results():
-    """Get the latest pipeline results."""
-    result = _store_get("latest")
+def get_results(request: Request):
+    """Get the latest pipeline results for the calling tenant."""
+    result = _store_get(f"latest:{_resolve_tenant(request)}")
     if not result:
         raise HTTPException(404, "No pipeline results. Run the pipeline first.")
     return result
 
 
 @app.get("/api/download-actions")
-def download_actions():
-    """Download the latest action sheets Excel file."""
-    result = _store_get("latest")
+def download_actions(request: Request):
+    """Download the latest action sheets Excel file for the calling tenant."""
+    result = _store_get(f"latest:{_resolve_tenant(request)}")
     if not result or not result.get("action_sheet_path"):
         raise HTTPException(404, "No action sheets available.")
     local_path = get_action_sheet_path(result["action_sheet_path"])
@@ -405,12 +477,13 @@ def download_actions():
 @limiter.limit("60/hour")
 def chat_endpoint(request: Request, req: ChatRequest, _auth: None = Depends(require_api_key)):
     """Chat with the buyer companion about the analysis."""
-    data_context = _build_chat_context()
+    tenant = _resolve_tenant(request)
+    data_context = _build_chat_context(tenant)
 
     try:
         config = AppConfig.from_env()
         if not config.has_ai:
-            return _fallback_chat(req.question)
+            return _fallback_chat(req.question, tenant)
 
         from auth import get_openai_client
         client = get_openai_client(config)
@@ -439,11 +512,11 @@ If the data doesn't have the answer, say so.
         return {"answer": answer}
     except Exception as e:
         logger.warning("Chat AI failed: %s", e)
-        return _fallback_chat(req.question)
+        return _fallback_chat(req.question, tenant)
 
 
-def _build_chat_context() -> str:
-    r = _store_get("latest")
+def _build_chat_context(tenant: str = "default") -> str:
+    r = _store_get(f"latest:{tenant}")
     if not r:
         return "No data. Run the Monday Review first."
     parts = [f"SUMMARY: {json.dumps(r['summary'])}"]
@@ -496,8 +569,8 @@ def _build_chat_context() -> str:
     return "\n\n".join(parts)
 
 
-def _fallback_chat(question: str) -> dict:
-    r = _store_get("latest")
+def _fallback_chat(question: str, tenant: str = "default") -> dict:
+    r = _store_get(f"latest:{tenant}")
     if not r:
         return {"answer": "Run the pipeline first to load data, then I can answer your questions."}
     s = r["summary"]
@@ -545,6 +618,18 @@ def _fallback_chat(question: str) -> dict:
         return {"answer": "\n".join(lines)}
 
     return {"answer": f"Analysis: {s['total_skus']:,} SKUs, {s['subcategories']} subcategories, ${int(s.get('total_revenue',0)):,} total revenue, {float(s.get('avg_gm',0)):.1%} avg GM. {s['rtv_skus']} RTV + {s['md_skus']} markdown actions. Try asking about top/bottom performers, categories, RTV items, or chase orders."}
+
+
+# ── API v1 aliases ────────────────────────────────────────────────────────────
+# Stable, versioned paths. The existing /api/* routes remain for backward
+# compatibility; new clients should prefer /api/v1/*.
+app.add_api_route("/api/v1/health", health, methods=["GET"])
+app.add_api_route("/api/v1/ready", ready, methods=["GET"])
+app.add_api_route("/api/v1/upload", upload_workbook, methods=["POST"])
+app.add_api_route("/api/v1/run", run_pipeline, methods=["POST"])
+app.add_api_route("/api/v1/results", get_results, methods=["GET"])
+app.add_api_route("/api/v1/download-actions", download_actions, methods=["GET"])
+app.add_api_route("/api/v1/chat", chat_endpoint, methods=["POST"])
 
 
 # ── Serve static frontend ──

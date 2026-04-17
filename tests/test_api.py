@@ -15,12 +15,20 @@ def client():
     return TestClient(api.app)
 
 
+@pytest.fixture(autouse=True)
+def _reset_store():
+    """Ensure each test starts with an empty in-memory session store."""
+    api._store.clear()
+    yield
+    api._store.clear()
+
+
 def test_health_returns_ok(client):
     r = client.get("/api/health")
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
-    assert body["version"] == "3.1"
+    assert body["version"] == "3.2"
 
 
 def test_health_includes_request_id(client):
@@ -104,8 +112,6 @@ def test_run_rejects_invalid_params(client):
 
 
 def test_results_404_before_run(client):
-    # Reset store to avoid leak from previous tests
-    api._store.clear()
     r = client.get("/api/results")
     assert r.status_code == 404
 
@@ -125,3 +131,91 @@ def test_api_key_enforced_when_set(client, monkeypatch):
 def test_request_id_echoed(client):
     r = client.get("/api/health", headers={"X-Request-Id": "test-trace-abc"})
     assert r.headers.get("X-Request-Id") == "test-trace-abc"
+
+
+# ── v3.2: API versioning, tenant scoping, LRU bound ──────────────────────────
+
+def test_api_v1_health_alias(client):
+    """v1 alias should return the same payload as /api/health."""
+    r = client.get("/api/v1/health")
+    assert r.status_code == 200
+    assert r.json()["version"] == "3.2"
+
+
+def test_api_v1_ready_alias(client):
+    r = client.get("/api/v1/ready")
+    assert r.status_code in (200, 503)  # depends on deps, but route must exist
+
+
+def test_tenant_results_are_isolated(client):
+    """Data written under one tenant must not leak to another."""
+    api._store_set("latest:tenant-a", {"summary": {"total_skus": 1}, "action_sheet_path": None})
+    api._store_set("latest:tenant-b", {"summary": {"total_skus": 99}, "action_sheet_path": None})
+
+    a = client.get("/api/results", headers={"X-Tenant-Id": "tenant-a"})
+    b = client.get("/api/results", headers={"X-Tenant-Id": "tenant-b"})
+    assert a.status_code == 200
+    assert b.status_code == 200
+    assert a.json()["summary"]["total_skus"] == 1
+    assert b.json()["summary"]["total_skus"] == 99
+
+
+def test_tenant_id_charset_enforced():
+    """Malicious tenant IDs must be sanitized to alnum/-/_ only."""
+    class _StubRequest:
+        def __init__(self, hdrs):
+            self.headers = hdrs
+
+    tid = api._resolve_tenant(_StubRequest({"X-Tenant-Id": "evil/../path\x00"}))
+    assert "/" not in tid
+    assert "\x00" not in tid
+    assert ".." not in tid
+    # Empty after sanitization => fall back to 'default'
+    assert api._resolve_tenant(_StubRequest({"X-Tenant-Id": "///"})) == "default"
+
+
+def test_lru_bound_evicts_oldest(monkeypatch):
+    """In-memory store must cap at MAX_IN_MEMORY_SESSIONS and evict oldest."""
+    monkeypatch.setattr(api, "_MAX_IN_MEMORY_SESSIONS", 3)
+    for i in range(5):
+        api._store_set(f"k{i}", {"n": i})
+    # Only last 3 survive (k2, k3, k4)
+    assert api._store_get("k0") is None
+    assert api._store_get("k1") is None
+    assert api._store_get("k2") is not None
+    assert api._store_get("k4") is not None
+
+
+def test_lru_moves_accessed_key_to_end(monkeypatch):
+    """Reading a key should mark it as most-recently-used."""
+    monkeypatch.setattr(api, "_MAX_IN_MEMORY_SESSIONS", 3)
+    api._store_set("k0", {"n": 0})
+    api._store_set("k1", {"n": 1})
+    api._store_set("k2", {"n": 2})
+    # Touch k0 so it's no longer the oldest
+    api._store_get("k0")
+    # Inserting k3 should evict k1 (now the oldest), not k0
+    api._store_set("k3", {"n": 3})
+    assert api._store_get("k0") is not None
+    assert api._store_get("k1") is None
+    assert api._store_get("k3") is not None
+
+
+def test_json_log_formatter_emits_valid_json():
+    """LOG_FORMAT=json must produce parseable JSON lines with required fields."""
+    import logging as _logging
+    fmt = api._JsonLogFormatter()
+    record = _logging.LogRecord(
+        name="buyer", level=_logging.INFO, pathname="", lineno=0,
+        msg="hello %s", args=("world",), exc_info=None,
+    )
+    record.request_id = "abc-123"
+    record.tenant_id = "tenant-x"
+    out = fmt.format(record)
+    parsed = __import__("json").loads(out)
+    assert parsed["message"] == "hello world"
+    assert parsed["level"] == "INFO"
+    assert parsed["request_id"] == "abc-123"
+    assert parsed["tenant_id"] == "tenant-x"
+    assert "timestamp" in parsed
+

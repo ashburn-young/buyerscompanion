@@ -99,6 +99,52 @@ resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01'
   }
 }
 
+// Lifecycle management: auto-delete old uploads/action sheets.
+// Uploads age out after 30 days; action sheets after 90 days. This keeps
+// Storage costs bounded and gives a concrete data-retention story.
+resource storageLifecycle 'Microsoft.Storage/storageAccounts/managementPolicies@2023-05-01' = {
+  parent: storageAccount
+  name: 'default'
+  properties: {
+    policy: {
+      rules: [
+        {
+          name: 'expire-uploads-30d'
+          enabled: true
+          type: 'Lifecycle'
+          definition: {
+            filters: {
+              blobTypes: [ 'blockBlob' ]
+              prefixMatch: [ 'uploads/' ]
+            }
+            actions: {
+              baseBlob: {
+                delete: { daysAfterModificationGreaterThan: 30 }
+              }
+            }
+          }
+        }
+        {
+          name: 'expire-action-sheets-90d'
+          enabled: true
+          type: 'Lifecycle'
+          definition: {
+            filters: {
+              blobTypes: [ 'blockBlob' ]
+              prefixMatch: [ 'action-sheets/' ]
+            }
+            actions: {
+              baseBlob: {
+                delete: { daysAfterModificationGreaterThan: 90 }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+
 // â”€â”€â”€ App Insights + Log Analytics â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: 'log-${resourceToken}'
@@ -195,6 +241,8 @@ resource appService 'Microsoft.Web/sites@2023-12-01' = {
           { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsights.properties.ConnectionString }
           { name: 'WEBSITE_CONTAINER_START_TIME_LIMIT', value: '300' }
           { name: 'SESSION_TTL_SECONDS', value: '3600' }
+          { name: 'LOG_FORMAT', value: 'json' }
+          { name: 'MAX_IN_MEMORY_SESSIONS', value: '100' }
         ],
         deployApiKey ? [
           { name: 'API_KEY', value: '@Microsoft.KeyVault(SecretUri=${apiKeySecret.properties.secretUri})' }
@@ -273,7 +321,86 @@ resource kvRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' =
   }
 }
 
-// â”€â”€â”€ Outputs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Monitoring: availability test + 5xx alert ──────────────────────────────
+// Synthetic health check from multiple regions every 5 minutes. Failures
+// trigger the action group (operational email + App Insights alerts view).
+resource availabilityTest 'Microsoft.Insights/webtests@2022-06-15' = {
+  name: 'avail-${resourceToken}'
+  location: location
+  tags: union(tags, { 'hidden-link:${appInsights.id}': 'Resource' })
+  kind: 'standard'
+  properties: {
+    SyntheticMonitorId: 'avail-${resourceToken}'
+    Name: 'api-health'
+    Enabled: true
+    Frequency: 300
+    Timeout: 30
+    Kind: 'standard'
+    RetryEnabled: true
+    Locations: [
+      { Id: 'us-ca-sjc-azr' }
+      { Id: 'us-va-ash-azr' }
+      { Id: 'emea-nl-ams-azr' }
+    ]
+    Request: {
+      RequestUrl: 'https://${appService.properties.defaultHostName}/api/health'
+      HttpVerb: 'GET'
+      ParseDependentRequests: false
+    }
+    ValidationRules: {
+      ExpectedHttpStatusCode: 200
+      SSLCheck: true
+      SSLCertRemainingLifetimeCheck: 7
+    }
+  }
+}
+
+resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
+  name: 'ag-${resourceToken}'
+  location: 'global'
+  tags: tags
+  properties: {
+    groupShortName: take('bc${resourceToken}', 12)
+    enabled: true
+    emailReceivers: []
+    // Operators should add email/SMS receivers post-deploy via portal or
+    // an `azd env set` extension point. Alert still fires in the portal
+    // even without receivers so dashboards catch it.
+  }
+}
+
+resource fiveXxAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+  name: 'alert-5xx-${resourceToken}'
+  location: 'global'
+  tags: tags
+  properties: {
+    description: 'API 5xx response rate exceeded 5 requests per 5 minutes'
+    severity: 2
+    enabled: true
+    scopes: [ appService.id ]
+    evaluationFrequency: 'PT1M'
+    windowSize: 'PT5M'
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          name: 'Http5xx'
+          metricName: 'Http5xx'
+          metricNamespace: 'Microsoft.Web/sites'
+          operator: 'GreaterThan'
+          threshold: 5
+          timeAggregation: 'Total'
+          criterionType: 'StaticThresholdCriterion'
+        }
+      ]
+    }
+    actions: [
+      { actionGroupId: actionGroup.id }
+    ]
+  }
+}
+
+// ─── Outputs ──────────────────────────────────────────────────────────────────
 output acrName string = acr.name
 output acrLoginServer string = acr.properties.loginServer
 output appServiceName string = appService.name

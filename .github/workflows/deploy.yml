@@ -5,6 +5,13 @@ on:
     branches: [main]
     paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
+    inputs:
+      target_env:
+        description: 'Deployment target (staging or prod)'
+        required: true
+        default: 'staging'
+        type: choice
+        options: ['staging', 'prod']
 
 permissions:
   id-token: write
@@ -14,8 +21,36 @@ env:
   AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME || 'prod' }}
 
 jobs:
-  build-and-deploy:
+  test:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install backend deps
+        run: pip install -r requirements.txt
+      - name: Run backend tests
+        run: python -m pytest tests/ -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+      - name: Install web deps
+        working-directory: web
+        run: npm ci
+      - name: Typecheck web
+        working-directory: web
+        run: npx tsc --noEmit
+
+  deploy-staging:
+    needs: test
+    if: github.ref == 'refs/heads/main' || github.event.inputs.target_env == 'staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    outputs:
+      app_url: ${{ steps.deploy.outputs.app_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -41,7 +76,65 @@ jobs:
           rm -rf static
           cp -r web/out static
 
-      - name: Provision and Deploy
+      - name: Provision and Deploy (staging)
+        id: deploy
+        run: |
+          azd up --no-prompt
+          APP_URL=$(azd env get-value APP_URL)
+          echo "app_url=$APP_URL" >> $GITHUB_OUTPUT
+        env:
+          AZURE_ENV_NAME: staging
+          AZURE_LOCATION: ${{ vars.AZURE_LOCATION || 'eastus' }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID_STAGING || vars.AZURE_SUBSCRIPTION_ID }}
+          EASY_AUTH_CLIENT_ID: ${{ vars.EASY_AUTH_CLIENT_ID_STAGING || vars.EASY_AUTH_CLIENT_ID }}
+          API_KEY: ${{ secrets.API_KEY_STAGING || secrets.API_KEY }}
+
+      - name: Health Check (staging)
+        run: |
+          for i in $(seq 1 20); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${{ steps.deploy.outputs.app_url }}/api/health" || echo "000")
+            if [ "$STATUS" = "200" ]; then
+              echo "Staging health check passed!"
+              exit 0
+            fi
+            echo "Attempt $i: HTTP $STATUS, waiting..."
+            sleep 10
+          done
+          echo "Staging health check failed after 20 attempts"
+          exit 1
+
+  deploy-prod:
+    needs: deploy-staging
+    # The 'production' GitHub Environment should require manual approval
+    # (configured in repo settings). This gate cannot be bypassed.
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install azd
+        uses: Azure/setup-azd@v2
+
+      - name: Log in with Azure (Federated Credentials)
+        run: |
+          azd auth login `
+            --client-id "${{ vars.AZURE_CLIENT_ID }}" `
+            --federated-credential-provider "github" `
+            --tenant-id "${{ vars.AZURE_TENANT_ID }}"
+        shell: pwsh
+
+      - name: Build frontend
+        working-directory: web
+        run: |
+          npm ci
+          npx next build
+
+      - name: Copy static output
+        run: |
+          rm -rf static
+          cp -r web/out static
+
+      - name: Provision and Deploy (prod)
         run: azd up --no-prompt
         env:
           AZURE_ENV_NAME: ${{ env.AZURE_ENV_NAME }}
@@ -50,18 +143,19 @@ jobs:
           EASY_AUTH_CLIENT_ID: ${{ vars.EASY_AUTH_CLIENT_ID }}
           API_KEY: ${{ secrets.API_KEY }}
 
-      - name: Health Check
+      - name: Health Check (prod)
         run: |
           APP_URL=$(azd env get-value APP_URL)
           echo "Checking $APP_URL/api/health..."
           for i in $(seq 1 20); do
             STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$APP_URL/api/health" || echo "000")
             if [ "$STATUS" = "200" ]; then
-              echo "Health check passed!"
+              echo "Prod health check passed!"
               exit 0
             fi
             echo "Attempt $i: HTTP $STATUS, waiting..."
             sleep 10
           done
-          echo "Health check failed after 20 attempts"
+          echo "Prod health check failed after 20 attempts"
           exit 1
+
