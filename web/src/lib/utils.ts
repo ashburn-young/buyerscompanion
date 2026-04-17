@@ -20,12 +20,19 @@ export function fmtPct(n: number): string {
 
 function getApiBase(): string {
   if (typeof window === "undefined") return "/api";
-  // In production the API serves the static files, so same origin
-  if (window.location.hostname !== "localhost") {
-    return window.location.origin + "/api";
-  }
-  // Local dev: API runs on port 8788
-  return "http://localhost:8788/api";
+
+  // Allow override via build-time env (e.g. previews, Teams webview)
+  const override = (process.env.NEXT_PUBLIC_API_BASE || "").trim();
+  if (override) return override.replace(/\/$/, "");
+
+  // Local Next.js dev server only (npm run dev on :3000). Everything else
+  // (127.0.0.1, internal hostnames, prod) is treated as same-origin.
+  const h = window.location.hostname;
+  const isLocalDev =
+    (h === "localhost" || h === "127.0.0.1") && window.location.port === "3000";
+  if (isLocalDev) return "http://localhost:8788/api";
+
+  return window.location.origin + "/api";
 }
 
 export const API_BASE = getApiBase();

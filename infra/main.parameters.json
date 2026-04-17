@@ -5,6 +5,8 @@
     "environmentName": { "value": "${AZURE_ENV_NAME}" },
     "location": { "value": "${AZURE_LOCATION}" },
     "openaiModel": { "value": "gpt-4o" },
-    "appServiceSku": { "value": "B1" }
+    "appServiceSku": { "value": "B1" },
+    "easyAuthClientId": { "value": "${EASY_AUTH_CLIENT_ID=}" },
+    "apiKey": { "value": "${API_KEY=}" }
   }
 }

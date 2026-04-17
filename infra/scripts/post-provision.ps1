@@ -62,3 +62,13 @@ for ($i = 1; $i -le $maxAttempts; $i++) {
 }
 
 Write-Host "`n=== Deployment Complete ===" -ForegroundColor Cyan
+
+# If EasyAuth was enabled, update the app registration redirect URI to the real app URL
+$clientId = azd env get-value EASY_AUTH_CLIENT_ID 2>$null
+if (-not [string]::IsNullOrWhiteSpace($clientId) -and $clientId -ne '""') {
+    $appUrl = azd env get-value APP_URL
+    $redirect = "$appUrl/.auth/login/aad/callback"
+    Write-Host "Updating Entra app reg redirect URI -> $redirect"
+    az ad app update --id $clientId --web-redirect-uris $redirect | Out-Null
+    Write-Host "Redirect URI updated." -ForegroundColor Green
+}

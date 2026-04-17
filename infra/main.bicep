@@ -15,6 +15,13 @@ param openaiModel string = 'gpt-4o'
 @description('App Service Plan SKU')
 param appServiceSku string = 'B1'
 
+@description('Client ID of a pre-created Entra ID app registration for EasyAuth. Leave empty to skip EasyAuth (API key fallback will be used).')
+param easyAuthClientId string = ''
+
+@description('Optional API key to require on mutating endpoints when EasyAuth is not configured.')
+@secure()
+param apiKey string = ''
+
 // Generate unique suffix from subscription + environment
 var abbrs = loadJsonContent('./abbreviations.json')
 var resourceToken = toLower(uniqueString(subscription().id, environmentName, location))
@@ -37,6 +44,8 @@ module resources './resources.bicep' = {
     tags: tags
     openaiModel: openaiModel
     appServiceSku: appServiceSku
+    easyAuthClientId: easyAuthClientId
+    apiKey: apiKey
   }
 }
 

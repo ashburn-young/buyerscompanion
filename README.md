@@ -489,6 +489,76 @@ All configurable from the web UI's settings panel (gear icon).
 
 ## Deployment
 
+### Quick Deploy (Customer / New Subscription)
+
+The fastest way to deploy into **your own** Azure subscription:
+
+```bash
+# 1. Install Azure Developer CLI (once)
+#    https://aka.ms/install-azd
+
+# 2. Authenticate
+azd auth login
+
+# 3. Deploy (one command — creates all Azure resources, builds container, deploys)
+azd up
+```
+
+You will be prompted for an **environment name** (e.g. `dev`) and a **location** (e.g. `eastus`). The deployment:
+
+- Generates a random `API_KEY` and stores it in Key Vault
+- Creates Resource Group, App Service (Linux B1), ACR, Storage, Redis, Key Vault, App Insights, Log Analytics
+- Builds & pushes the container image via ACR cloud build (no local Docker required)
+- Grants the app managed identity the required RBAC roles (Cognitive Services User, AcrPull, Storage Blob Data Contributor, Key Vault Secrets User)
+- Prints the app URL and `API_KEY` for you to use
+
+**To use the API** after deploy:
+
+```bash
+# Get the generated API key
+API_KEY=$(azd env get-value API_KEY)
+APP_URL=$(azd env get-value APP_URL)
+
+curl -H "X-Api-Key: $API_KEY" $APP_URL/api/health
+```
+
+### Optional: Enable Entra ID SSO (EasyAuth)
+
+By default, the API is protected by a generated API key. To require Entra ID sign-in instead:
+
+```bash
+azd env set ENABLE_EASYAUTH true
+azd up
+```
+
+The `pre-provision` hook will auto-create an Entra app registration (requires the deploying user to have the default `Application.ReadWrite.OwnedBy` Entra permission — available to all users by default unless your tenant admin has restricted it). Post-provision updates the redirect URI automatically.
+
+### Redeploying code changes
+
+```bash
+azd deploy           # just rebuild + push container
+azd up               # reprovision infra + deploy
+```
+
+### Deploying via GitHub Actions
+
+The repo includes `.github/workflows/deploy.yml` that runs `azd up` on push to `main` using federated credentials. Configure these repo variables/secrets:
+
+| Name | Type | Example |
+|------|------|---------|
+| `AZURE_CLIENT_ID` | var | `<app reg client id>` |
+| `AZURE_TENANT_ID` | var | `<tenant id>` |
+| `AZURE_SUBSCRIPTION_ID` | var | `<sub id>` |
+| `AZURE_LOCATION` | var | `eastus` |
+| `AZURE_ENV_NAME` | var | `prod` |
+| `API_KEY` | secret | (optional — auto-generated if omitted) |
+
+---
+
+### Existing Demo Environment (reference)
+
+The original demo was deployed to these resources in Sweden Central — this documents what the live endpoint looks like:
+
 ### Azure Resources
 
 | Resource | Type | Details |

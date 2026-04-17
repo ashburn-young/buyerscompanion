@@ -1,7 +1,9 @@
 """Storage abstraction — local filesystem or Azure Blob Storage.
 
-Uses local filesystem by default. When AZURE_STORAGE_CONNECTION_STRING is set,
-uses Azure Blob Storage for persistent uploads and action sheets.
+Uses local filesystem by default. When AZURE_STORAGE_ACCOUNT is set,
+uses Azure Blob Storage with DefaultAzureCredential (managed identity in
+Azure, az login / env vars locally). When AZURE_STORAGE_CONNECTION_STRING
+is set, falls back to shared-key auth (legacy).
 """
 
 from __future__ import annotations
@@ -18,18 +20,35 @@ _BLOB_CONTAINER = "buyercomp"
 
 
 def _use_blob() -> bool:
-    return bool(os.environ.get("AZURE_STORAGE_CONNECTION_STRING"))
+    return bool(
+        os.environ.get("AZURE_STORAGE_ACCOUNT")
+        or os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
+    )
 
 
 def _get_blob_client(blob_name: str):
     from azure.storage.blob import BlobServiceClient
-    conn_str = os.environ["AZURE_STORAGE_CONNECTION_STRING"]
-    svc = BlobServiceClient.from_connection_string(conn_str)
+
+    account = os.environ.get("AZURE_STORAGE_ACCOUNT")
+    if account:
+        from azure.identity import DefaultAzureCredential
+        svc = BlobServiceClient(
+            account_url=f"https://{account}.blob.core.windows.net",
+            credential=DefaultAzureCredential(),
+        )
+    else:
+        conn_str = os.environ["AZURE_STORAGE_CONNECTION_STRING"]
+        svc = BlobServiceClient.from_connection_string(conn_str)
+
     container = svc.get_container_client(_BLOB_CONTAINER)
     try:
         container.get_container_properties()
     except Exception:
-        container.create_container()
+        try:
+            container.create_container()
+        except Exception as e:
+            # Race / already exists — safe to ignore
+            logger.debug("Container ensure: %s", e)
     return container.get_blob_client(blob_name)
 
 

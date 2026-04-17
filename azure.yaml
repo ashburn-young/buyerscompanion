@@ -10,6 +10,13 @@ services:
     docker:
       path: ./Dockerfile
 hooks:
+  preprovision:
+    windows:
+      shell: pwsh
+      run: ./infra/scripts/pre-provision.ps1
+    posix:
+      shell: sh
+      run: ./infra/scripts/pre-provision.sh
   postprovision:
     windows:
       shell: pwsh

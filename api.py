@@ -6,6 +6,7 @@ import os
 import sys
 import threading
 import tempfile
+import uuid
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +16,7 @@ _app_dir = str(Path(__file__).parent)
 if _app_dir not in sys.path:
     sys.path.insert(0, _app_dir)
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Request
+from fastapi import FastAPI, HTTPException, UploadFile, File, Request, Header, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -30,6 +31,7 @@ from analysis.chase import calculate_chase_orders
 from analysis.rtv_markdown import recommend_rtv_markdown
 from analysis.rollup import build_rollup
 from analysis.action_sheets import generate_action_sheets
+from comms import _strip_markdown
 from config import AnalysisConfig, AppConfig
 from ingestion import load_vendor_workbook
 from storage import save_upload, get_upload_path, save_action_sheet, get_action_sheet_path
@@ -60,20 +62,47 @@ if not Path(DEFAULT_WORKBOOK).exists():
 limiter = Limiter(key_func=get_remote_address)
 
 # ── App Setup ─────────────────────────────────────────────────────────────────
-app = FastAPI(title="Buyer Companion Agent API", version="3.0")
+app = FastAPI(title="Buyer Companion Agent API", version="3.1")
 app.state.limiter = limiter
 
 @app.exception_handler(RateLimitExceeded)
 async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
     return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded. Try again later."})
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(","),
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization"],
-)
+# CORS: default to empty (same-origin only) in production; opt-in to dev origins via env
+_cors_env = os.environ.get("CORS_ORIGINS", "").strip()
+_cors_origins = [o.strip() for o in _cors_env.split(",") if o.strip()]
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization", "X-Request-Id"],
+    )
+    logger.info("CORS enabled for origins: %s", _cors_origins)
+
+
+# ── Request ID middleware ────────────────────────────────────────────────────
+@app.middleware("http")
+async def add_request_id(request: Request, call_next):
+    rid = request.headers.get("X-Request-Id") or uuid.uuid4().hex
+    request.state.request_id = rid
+    response = await call_next(request)
+    response.headers["X-Request-Id"] = rid
+    return response
+
+
+# ── Optional API key auth (used when EasyAuth is not enabled) ────────────────
+_API_KEY = os.environ.get("API_KEY", "").strip()
+
+
+def require_api_key(x_api_key: str = Header(default="", alias="X-Api-Key")):
+    """Enforce API key when API_KEY env var is set. No-op otherwise."""
+    if not _API_KEY:
+        return
+    if not x_api_key or x_api_key != _API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid or missing API key.")
 
 # ── Session Store (thread-safe, Redis-ready) ──────────────────────────────────
 _store: dict = {}
@@ -92,10 +121,13 @@ if _redis_url:
         _redis_client = None
 
 
+_SESSION_TTL = int(os.environ.get("SESSION_TTL_SECONDS", "3600"))
+
+
 def _store_set(key: str, value: dict):
     if _redis_client:
-        import pickle
-        _redis_client.setex(f"buyercomp:{key}", 3600, pickle.dumps(value))
+        # Use JSON instead of pickle to eliminate deserialization RCE risk.
+        _redis_client.setex(f"buyercomp:{key}", _SESSION_TTL, json.dumps(value, default=str).encode("utf-8"))
     else:
         with _store_lock:
             _store[key] = value
@@ -103,9 +135,8 @@ def _store_set(key: str, value: dict):
 
 def _store_get(key: str) -> dict | None:
     if _redis_client:
-        import pickle
         data = _redis_client.get(f"buyercomp:{key}")
-        return pickle.loads(data) if data else None
+        return json.loads(data) if data else None
     else:
         with _store_lock:
             return _store.get(key)
@@ -126,34 +157,95 @@ class ChatRequest(BaseModel):
 
 @app.get("/api/health")
 def health():
+    """Liveness probe — cheap, no dependency calls. Always returns 200."""
     return {
         "status": "ok",
-        "version": "3.0",
+        "version": "3.1",
         "vendor": VENDOR_NAME,
         "timestamp": datetime.now().isoformat(),
-        "storage": "blob" if os.environ.get("AZURE_STORAGE_CONNECTION_STRING") else "local",
+        "storage": "blob" if (os.environ.get("AZURE_STORAGE_CONNECTION_STRING") or os.environ.get("AZURE_STORAGE_ACCOUNT")) else "local",
         "session": "redis" if _redis_client else "memory",
         "ai": bool(os.environ.get("FOUNDRY_BASE_URL")),
     }
 
 
+@app.get("/api/ready")
+def ready():
+    """Readiness probe — actively verifies declared dependencies.
+
+    Returns 200 only if every configured backend responds. Missing deps that
+    are not configured are reported as 'skipped', not failures.
+    """
+    checks: dict = {}
+
+    # Redis
+    if _redis_client:
+        try:
+            _redis_client.ping()
+            checks["redis"] = "ok"
+        except Exception as e:
+            checks["redis"] = f"fail: {e.__class__.__name__}"
+    else:
+        checks["redis"] = "skipped"
+
+    # Blob storage (list container — lightweight)
+    if os.environ.get("AZURE_STORAGE_CONNECTION_STRING") or os.environ.get("AZURE_STORAGE_ACCOUNT"):
+        try:
+            from storage import _get_blob_client
+            _get_blob_client("health-probe")  # triggers container ensure
+            checks["storage"] = "ok"
+        except Exception as e:
+            checks["storage"] = f"fail: {e.__class__.__name__}"
+    else:
+        checks["storage"] = "skipped"
+
+    # AI endpoint (config only — no network call to avoid $)
+    checks["ai"] = "configured" if os.environ.get("FOUNDRY_BASE_URL") else "skipped"
+
+    failed = [k for k, v in checks.items() if isinstance(v, str) and v.startswith("fail")]
+    status_code = 503 if failed else 200
+    return JSONResponse(status_code=status_code, content={"status": "degraded" if failed else "ok", "checks": checks})
+
+
+_XLSX_MAGIC = b"PK\x03\x04"
+
+
 @app.post("/api/upload", response_model=None)
 @limiter.limit("10/hour")
-async def upload_workbook(request: Request, file: UploadFile = File(...)):
-    """Upload a vendor workbook (.xlsx) for analysis."""
-    if not file.filename or not file.filename.endswith(".xlsx"):
+async def upload_workbook(request: Request, file: UploadFile = File(...), _auth: None = Depends(require_api_key)):
+    """Upload a vendor workbook (.xlsx) for analysis.
+
+    Streams the body in chunks, rejecting early if the declared size exceeds
+    MAX_UPLOAD_SIZE, and validates the xlsx magic bytes before persisting.
+    """
+    if not file.filename or not file.filename.lower().endswith(".xlsx"):
         raise HTTPException(400, "Only .xlsx files are accepted.")
-    content = await file.read()
-    if len(content) > MAX_UPLOAD_SIZE:
-        raise HTTPException(413, f"File too large (max {MAX_UPLOAD_SIZE // 1024 // 1024}MB).")
-    key = save_upload(file.filename, content)
-    logger.info("Uploaded %s (%d bytes) -> %s", file.filename, len(content), key)
-    return {"path": key, "filename": file.filename, "size": len(content)}
+
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)  # 1 MB
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_UPLOAD_SIZE:
+            raise HTTPException(413, f"File too large (max {MAX_UPLOAD_SIZE // 1024 // 1024}MB).")
+        chunks.append(chunk)
+
+    content = b"".join(chunks)
+    if len(content) < 4 or not content.startswith(_XLSX_MAGIC):
+        raise HTTPException(400, "File is not a valid .xlsx workbook.")
+
+    # Sanitize filename (strip path components, keep only basename)
+    safe_filename = Path(file.filename).name
+    key = save_upload(safe_filename, content)
+    logger.info("Uploaded %s (%d bytes) -> %s", safe_filename, len(content), key)
+    return {"path": key, "filename": safe_filename, "size": len(content)}
 
 
 @app.post("/api/run")
 @limiter.limit("20/hour")
-def run_pipeline(request: Request, req: RunRequest):
+def run_pipeline(request: Request, req: RunRequest, _auth: None = Depends(require_api_key)):
     """Execute the full Monday review pipeline."""
     workbook_path = req.workbook_path or DEFAULT_WORKBOOK
 
@@ -178,7 +270,8 @@ def run_pipeline(request: Request, req: RunRequest):
     )
 
     # Step 1: Ingest
-    df = load_vendor_workbook(workbook_path)
+    sheet_name = os.environ.get("VENDOR_SHEET_NAME", "Hercules Vendor Data")
+    df = load_vendor_workbook(workbook_path, sheet_name=sheet_name)
 
     # Step 2: Rank
     ranked_df = rank_top_bottom(df, cfg)
@@ -310,7 +403,7 @@ def download_actions():
 
 @app.post("/api/chat")
 @limiter.limit("60/hour")
-def chat_endpoint(request: Request, req: ChatRequest):
+def chat_endpoint(request: Request, req: ChatRequest, _auth: None = Depends(require_api_key)):
     """Chat with the buyer companion about the analysis."""
     data_context = _build_chat_context()
 
@@ -466,13 +559,28 @@ if _static_dir.exists():
 
     @app.get("/{path:path}")
     def serve_static_catch_all(path: str):
-        """Serve static files, fallback to index.html for SPA routing."""
+        """Serve static files, fallback to index.html for SPA routing.
+
+        Returns 404 for missing asset-like paths (files with extensions),
+        so monitoring tools see real broken links; SPA route fallback is
+        reserved for extensionless paths.
+        """
+        # Reject /api/* — these should be handled by explicit routes only
+        if path.startswith("api/") or path == "api":
+            raise HTTPException(404, "Not found")
+
         file_path = (_static_dir / path).resolve()
-        # Prevent directory traversal
         if not str(file_path).startswith(str(_static_dir.resolve())):
-            return HTMLResponse((_static_dir / "index.html").read_text())
+            raise HTTPException(404, "Not found")
+
         if file_path.exists() and file_path.is_file():
             return FileResponse(str(file_path))
+
+        # Asset-like request (has extension) → 404 so monitors catch it
+        if "." in Path(path).name:
+            raise HTTPException(404, "Not found")
+
+        # SPA route fallback
         return HTMLResponse((_static_dir / "index.html").read_text())
 
 

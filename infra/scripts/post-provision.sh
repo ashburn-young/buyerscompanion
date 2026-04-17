@@ -32,3 +32,12 @@ APP_URL=$(azd env get-value APP_URL)
 echo ""
 echo "=== Deployment Complete ==="
 echo "URL: $APP_URL"
+
+# If EasyAuth was enabled, fix the redirect URI
+CLIENT_ID=$(azd env get-value EASY_AUTH_CLIENT_ID 2>/dev/null || echo "")
+if [ -n "$CLIENT_ID" ] && [ "$CLIENT_ID" != '""' ]; then
+    REDIRECT="$APP_URL/.auth/login/aad/callback"
+    echo "Updating Entra app reg redirect URI -> $REDIRECT"
+    az ad app update --id "$CLIENT_ID" --web-redirect-uris "$REDIRECT" >/dev/null
+    echo "Redirect URI updated."
+fi

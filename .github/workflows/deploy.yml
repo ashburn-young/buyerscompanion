@@ -47,6 +47,8 @@ jobs:
           AZURE_ENV_NAME: ${{ env.AZURE_ENV_NAME }}
           AZURE_LOCATION: ${{ vars.AZURE_LOCATION || 'eastus' }}
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          EASY_AUTH_CLIENT_ID: ${{ vars.EASY_AUTH_CLIENT_ID }}
+          API_KEY: ${{ secrets.API_KEY }}
 
       - name: Health Check
         run: |

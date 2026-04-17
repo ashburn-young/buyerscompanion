@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -18,26 +19,22 @@ class DataValidationError(Exception):
 
 def load_vendor_workbook(
     path: str | Path,
-    sheet_name: str = "Hercules Vendor Data",
+    sheet_name: str | None = None,
 ) -> pd.DataFrame:
     """Load an Excel vendor worksheet and return a validated DataFrame.
 
     Args:
         path: Path to the .xlsx file.
-        sheet_name: Name of the worksheet tab to read.
-
-    Returns:
-        Cleaned, validated DataFrame with standardized column names.
-
-    Raises:
-        DataValidationError: If required columns are missing or data is empty.
+        sheet_name: Worksheet tab to read. Falls back to VENDOR_SHEET_NAME env,
+            then "Hercules Vendor Data" for backward compatibility.
     """
+    resolved_sheet = sheet_name or os.environ.get("VENDOR_SHEET_NAME", "Hercules Vendor Data")
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(f"Workbook not found: {path}")
 
-    df = pd.read_excel(path, sheet_name=sheet_name, engine="openpyxl")
-    logger.info("Loaded %d rows from '%s' [%s]", len(df), sheet_name, path.name)
+    df = pd.read_excel(path, sheet_name=resolved_sheet, engine="openpyxl")
+    logger.info("Loaded %d rows from '%s' [%s]", len(df), resolved_sheet, path.name)
 
     # Strip whitespace from column names
     df.columns = [c.strip() for c in df.columns]
