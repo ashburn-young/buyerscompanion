@@ -12,5 +12,5 @@ gunicorn==23.0.0
 httpx==0.28.1
 python-multipart==0.0.20
 slowapi==0.1.9
-redis==5.2.1
+redis==7.4.0
 opencensus-ext-azure==1.1.14
