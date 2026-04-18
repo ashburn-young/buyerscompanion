@@ -26,6 +26,7 @@ An end-to-end AI-powered merchandising assistant that automates the Monday morni
 - [Customer Finalization Checklist](#customer-finalization-checklist)
 - [Local Development](#local-development)
 - [Running Tests](#running-tests)
+- [License](#license)
 
 ---
 
@@ -899,6 +900,35 @@ npm test
 ```
 
 **CI runs the full suite + `tsc --noEmit`** on every push to `main` via the `test` job in `.github/workflows/deploy.yml`. Failures block both staging and production deploys.
+
+---
+
+## License
+
+This project is released under the [MIT License](LICENSE) — Copyright (c) 2026 Kim Yoma.
+
+You are free to use, modify, distribute, and relicense (for derivative works) this code, including for commercial purposes. The only requirement is preserving the copyright notice in source distributions.
+
+### Third-party licenses
+
+The dependency tree is overwhelmingly permissive (MIT / ISC / Apache-2.0 / BSD). A full audit of the production tree finds:
+
+| Type | Count | Notes |
+|------|-------|-------|
+| MIT | 42 | Most of npm + Python ecosystem |
+| ISC | 14 | Functionally equivalent to MIT |
+| Apache-2.0 | 4 | Includes Microsoft Azure SDKs and `python-multipart` |
+| BSD-3-Clause | 3 | Includes `uvicorn`, `python-dotenv` |
+| 0BSD / MIT-AND-ISC | 2 | Permissive |
+| Apache-2.0 AND LGPL-3.0-or-later | 1 | `@img/sharp-win32-x64` (libvips). Used via dynamic linking and only at build time — LGPL §4 explicitly permits this in proprietary apps. |
+| CC-BY-4.0 | 1 | `caniuse-lite` — a build-time data file (browser support tables), not code. Attribution to data source only. |
+
+**No GPL/AGPL anywhere.** No license requires source disclosure for derivative works.
+
+### Customer-environment notes
+
+- **Azure OpenAI / gpt-4o usage** is governed by the customer's Azure subscription Microsoft Customer Agreement and Azure OpenAI Service terms (no training on your data, regional residency commitments). It's not affected by the MIT license on this code.
+- **App Insights telemetry** flows to a Log Analytics workspace in the customer's own subscription. Customers should disclose this in their internal privacy notice.
 
 ---
 

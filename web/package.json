@@ -2,6 +2,7 @@
   "name": "buyer-companion-web",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "dev": "next dev --port 3000",
     "build": "next build",
