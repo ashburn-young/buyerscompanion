@@ -34,7 +34,7 @@ jobs:
           pip install -r requirements-dev.txt
       - name: Run backend tests
         run: python -m pytest tests/ -q
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '20'
           cache: 'npm'
