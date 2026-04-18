@@ -48,8 +48,12 @@ jobs:
 
   deploy-staging:
     needs: test
-    if: github.ref == 'refs/heads/main' || github.event.inputs.target_env == 'staging'
+    if: |
+      vars.AZURE_CLIENT_ID != '' &&
+      vars.AZURE_TENANT_ID != '' &&
+      (github.ref == 'refs/heads/main' || github.event.inputs.target_env == 'staging')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: staging
     outputs:
       app_url: ${{ steps.deploy.outputs.app_url }}
@@ -109,7 +113,9 @@ jobs:
     needs: deploy-staging
     # The 'production' GitHub Environment should require manual approval
     # (configured in repo settings). This gate cannot be bypassed.
+    if: vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != ''
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: production
     steps:
       - uses: actions/checkout@v4
