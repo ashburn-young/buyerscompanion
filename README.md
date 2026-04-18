@@ -881,7 +881,8 @@ The CLI produces files in `./output/`:
 **Backend (38 tests, all passing as of v3.2):**
 
 ```bash
-pip install pytest
+pip install -r requirements.txt
+pip install -r requirements-dev.txt
 python -m pytest tests/ -v
 ```
 
