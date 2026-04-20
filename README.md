@@ -46,13 +46,13 @@ the data analysis and communication drafting, freeing buyers to focus on strateg
 
 The Buyer Companion runs a 7-step pipeline that transforms raw vendor Excel data into:
 
-1. **Top/Bottom 5 Rankings** — per subcategory by Units Sold
-2. **Chase Order Recommendations** — 4-week quantities with A/B/C priority
-3. **RTV/Markdown Actions** — WOS-based exit strategy with $ impact
-4. **Inventory Position** — item-level OH/IT in units and dollars with WOS
-5. **Subcategory Rollups** — decision-ready summary for the buyer stand-up
-6. **Action Sheet Excel Workbooks** — formatted, one tab per subcategory
-7. **AI-Drafted Emails** — plain-text emails for manager, planner, and vendor
+1. **Top/Bottom 5 Rankings** - per subcategory by Units Sold
+2. **Chase Order Recommendations** - 4-week quantities with A/B/C priority
+3. **RTV/Markdown Actions** - WOS-based exit strategy with $ impact
+4. **Inventory Position** - item-level OH/IT in units and dollars with WOS
+5. **Subcategory Rollups** - decision-ready summary for the buyer stand-up
+6. **Action Sheet Excel Workbooks** - formatted, one tab per subcategory
+7. **AI-Drafted Emails** - plain-text emails for manager, planner, and vendor
 
 All powered by **gpt-4o on Azure AI Foundry** with **Entra ID authentication** (no API keys).
 
@@ -206,7 +206,7 @@ buyer-companion-agent/
 
 ## Analysis Engine (5 Tools)
 
-All analysis is **deterministic** — no LLM is used for calculations. This ensures consistent,
+All analysis is **deterministic**, no LLM is used for calculations. This ensures consistent,
 auditable results. The LLM (gpt-4o) is only used for email drafting and chat Q&A.
 
 ### Tool 1: Top/Bottom Ranker (`analysis/ranker.py`)
@@ -536,7 +536,7 @@ azd env set ENABLE_EASYAUTH true
 azd up
 ```
 
-The `pre-provision` hook will auto-create an Entra app registration (requires the deploying user to have the default `Application.ReadWrite.OwnedBy` Entra permission — available to all users by default unless your tenant admin has restricted it). Post-provision updates the redirect URI automatically.
+The `pre-provision` hook will auto-create an Entra app registration (requires the deploying user to have the default `Application.ReadWrite.OwnedBy` Entra permission - available to all users by default unless your tenant admin has restricted it). Post-provision updates the redirect URI automatically.
 
 ### Redeploying code changes
 
@@ -549,9 +549,9 @@ azd up               # reprovision infra + deploy
 
 The repo includes `.github/workflows/deploy.yml` that runs a **three-stage pipeline** on push to `main`:
 
-1. **`test`** — runs `pytest` (38 backend tests) and `tsc --noEmit` against the frontend. Blocks the rest of the pipeline on failure.
-2. **`deploy-staging`** — provisions/deploys to the `staging` GitHub Environment, then runs a health check.
-3. **`deploy-prod`** — provisions/deploys to the `production` GitHub Environment. Requires manual approval (configured per the `production` environment's protection rules in repo settings).
+1. **`test`** - runs `pytest` (38 backend tests) and `tsc --noEmit` against the frontend. Blocks the rest of the pipeline on failure.
+2. **`deploy-staging`** - provisions/deploys to the `staging` GitHub Environment, then runs a health check.
+3. **`deploy-prod`** - provisions/deploys to the `production` GitHub Environment. Requires manual approval (configured per the `production` environment's protection rules in repo settings).
 
 Configure these repo variables and secrets:
 
@@ -576,7 +576,7 @@ Dependabot is also enabled (`.github/dependabot.yml`) for pip, npm, GitHub Actio
 
 ### Existing Demo Environment (reference)
 
-The original demo was deployed to these resources in Sweden Central — this documents what the live endpoint looks like:
+The original demo was deployed to these resources in Sweden Central - this documents what the live endpoint looks like:
 
 ### Azure Resources
 
@@ -635,7 +635,7 @@ This solution has been through a senior-developer-level review and v3.2 closes n
 | **Testing** | ✅ B+ | 38 backend tests (analysis, API integration, storage, config) all passing. Vitest + jsdom scaffolded for frontend with utility tests. |
 | **Customer deploy UX** | ✅ A | Single-command `azd up` (creates RG, App Service, ACR, Storage, Redis, Key Vault, App Insights, Log Analytics, deploys gpt-4o, assigns 4 RBAC roles, generates API key, builds & pushes container via ACR cloud build, restarts and polls health). Optional `ENABLE_EASYAUTH=true` auto-creates Entra app reg via `azd` pre-provision hook. |
 
-### What's deferred — and why
+### What's deferred - and why
 
 These four items are honest gaps, but each requires you to make a product decision before it's safe to implement. Closing them prematurely would bake in the wrong assumption.
 
@@ -678,7 +678,7 @@ This is the **complete list** of what a customer must do to take v3.2 from `git 
 | Azure Developer CLI (`azd`) installed | `winget install -e --id Microsoft.Azd` or `brew tap azure/azd && brew install azd` |
 | Node.js 20+ and Python 3.13+ installed | Required only if you want to build/test locally; `azd up` does cloud builds |
 | `gpt-4o` quota in your target region | `az cognitiveservices usage list --location eastus -o table` (need ≥30 capacity units). If your region lacks quota, either request more or set `openaiModel: 'gpt-4o-mini'` in `infra/main.parameters.json`. |
-| Entra permission `Application.ReadWrite.OwnedBy` (only if you'll enable SSO) | Default for all users unless your tenant admin restricted it. If restricted, your admin will need to create the app registration manually — see step 4. |
+| Entra permission `Application.ReadWrite.OwnedBy` (only if you'll enable SSO) | Default for all users unless your tenant admin restricted it. If restricted, your admin will need to create the app registration manually - see step 4. |
 
 ### 2. Initial deploy (~8 minutes)
 
