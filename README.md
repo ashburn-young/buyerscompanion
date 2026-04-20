@@ -39,7 +39,7 @@ Assistant Buyers manage 5-10 vendors and spend multiple hours every Monday on re
 - Emailing reports to managers, planners, and vendors
 - Taking vendor calls ("Where are my sales?")
 
-This is a **revenue-driving, P&L-owning function** — not a cost center. The Buyer Companion automates
+This is a **revenue-driving, P&L-owning function**, not a cost center. The Buyer Companion automates
 the data analysis and communication drafting, freeing buyers to focus on strategic decisions.
 
 ## Solution Overview
