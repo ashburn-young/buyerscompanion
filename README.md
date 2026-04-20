@@ -82,15 +82,15 @@ All powered by **gpt-4o on Azure AI Foundry** with **Entra ID authentication** (
 │  │         └─────────┬──────────────┘                                        │  │
 │  │                   │                                                       │  │
 │  │    ┌──────────────▼──────────────────────────────────────────┐            │  │
-│  │    │              Analysis Engine (Pandas + openpyxl)         │           │  │
-│  │    │                                                          │           │  │
-│  │    │  1. ranker.py       → Top/Bottom N per subcategory       │           │  │
-│  │    │  2. chase.py        → Chase orders + A/B/C priority      │           │  │
-│  │    │  3. rtv_markdown.py → RTV/Markdown with $ impact         │           │  │
-│  │    │  4. rollup.py       → Subcategory decision summary       │           │  │
-│  │    │  5. action_sheets.py → Formatted Excel workbooks         │           │  │
-│  │    │                                                          │           │  │
-│  │    └──────────────────────────────────────────────────────────┘           │  │
+│  │    │              Analysis Engine (Pandas + openpyxl)        │            │  │
+│  │    │                                                         │            │  │
+│  │    │  1. ranker.py       → Top/Bottom N per subcategory      │            │  │
+│  │    │  2. chase.py        → Chase orders + A/B/C priority     │            │  │
+│  │    │  3. rtv_markdown.py → RTV/Markdown with $ impact        │            │  │
+│  │    │  4. rollup.py       → Subcategory decision summary      │            │  │
+│  │    │  5. action_sheets.py → Formatted Excel workbooks        │            │  │
+│  │    │                                                         │            │  │
+│  │    └─────────────────────────────────────────────────────────┘            │  │
 │  │                                                                           │  │
 │  └───────────────────────────────────────────────────────────────────────────┘  │
 │                                                                                 │
