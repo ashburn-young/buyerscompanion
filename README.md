@@ -68,29 +68,29 @@ All powered by **gpt-4o on Azure AI Foundry** with **Entra ID authentication** (
 │                     Azure App Service (B1 Linux Container)                      │
 │  ┌───────────────────────────────────────────────────────────────────────────┐  │
 │  │                                                                           │  │
-│  │  ┌─────────────┐     ┌──────────────────────────────────────────────┐    │  │
-│  │  │   Next.js    │     │           FastAPI Backend (Python 3.13)      │    │  │
-│  │  │  Frontend    │     │                                              │    │  │
-│  │  │  (Static)    │     │  /api/upload   → Workbook Ingestion          │    │  │
-│  │  │             │     │  /api/run      → 7-Step Analysis Pipeline    │    │  │
-│  │  │  Tailwind   │     │  /api/results  → Cached Results              │    │  │
-│  │  │  Recharts   │     │  /api/chat     → AI Chat (gpt-4o)           │    │  │
-│  │  │  7 Tabs     │     │  /api/download → Action Sheet Excel          │    │  │
-│  │  │             │     │  /api/health   → Health Check                │    │  │
-│  │  └──────┬──────┘     └───────────┬──────────────────────────────────┘    │  │
-│  │         │ HTTP                   │                                       │  │
-│  │         └─────────┬──────────────┘                                       │  │
+│  │  ┌─────────────┐     ┌──────────────────────────────────────────────┐     │  │
+│  │  │   Next.js   │     │           FastAPI Backend (Python 3.13)      │     │  │
+│  │  │  Frontend   │     │                                              │     │  │
+│  │  │  (Static)   │     │  /api/upload   → Workbook Ingestion          │     │  │
+│  │  │             │     │  /api/run      → 7-Step Analysis Pipeline    │     │  │
+│  │  │  Tailwind   │     │  /api/results  → Cached Results              │     │  │
+│  │  │  Recharts   │     │  /api/chat     → AI Chat (gpt-4o)            │     │  │
+│  │  │  7 Tabs     │     │  /api/download → Action Sheet Excel          │     │  │
+│  │  │             │     │  /api/health   → Health Check                │     │  │
+│  │  └──────┬──────┘     └───────────┬──────────────────────────────────┘     │  │
+│  │         │ HTTP                   │                                        │  │
+│  │         └─────────┬──────────────┘                                        │  │
 │  │                   │                                                       │  │
 │  │    ┌──────────────▼──────────────────────────────────────────┐            │  │
-│  │    │              Analysis Engine (Pandas + openpyxl)         │            │  │
-│  │    │                                                          │            │  │
-│  │    │  1. ranker.py       → Top/Bottom N per subcategory       │            │  │
-│  │    │  2. chase.py        → Chase orders + A/B/C priority      │            │  │
-│  │    │  3. rtv_markdown.py → RTV/Markdown with $ impact         │            │  │
-│  │    │  4. rollup.py       → Subcategory decision summary       │            │  │
-│  │    │  5. action_sheets.py → Formatted Excel workbooks         │            │  │
-│  │    │                                                          │            │  │
-│  │    └──────────────────────────────────────────────────────────┘            │  │
+│  │    │              Analysis Engine (Pandas + openpyxl)         │           │  │
+│  │    │                                                          │           │  │
+│  │    │  1. ranker.py       → Top/Bottom N per subcategory       │           │  │
+│  │    │  2. chase.py        → Chase orders + A/B/C priority      │           │  │
+│  │    │  3. rtv_markdown.py → RTV/Markdown with $ impact         │           │  │
+│  │    │  4. rollup.py       → Subcategory decision summary       │           │  │
+│  │    │  5. action_sheets.py → Formatted Excel workbooks         │           │  │
+│  │    │                                                          │           │  │
+│  │    └──────────────────────────────────────────────────────────┘           │  │
 │  │                                                                           │  │
 │  └───────────────────────────────────────────────────────────────────────────┘  │
 │                                                                                 │
@@ -98,23 +98,23 @@ All powered by **gpt-4o on Azure AI Foundry** with **Entra ID authentication** (
           │                           │                               │
           ▼                           ▼                               ▼
 ┌─────────────────┐   ┌───────────────────────────┐   ┌───────────────────────┐
-│ Azure Container │   │    Azure AI Foundry        │   │    Microsoft Entra ID │
-│ Registry (ACR)  │   │                            │   │                       │
-│                 │   │  Model: gpt-4o             │   │  DefaultAzureCredential│
-│ buyercompacr    │   │  Project: generaluse-5255  │   │  System Managed       │
-│ .azurecr.io     │   │                            │   │  Identity (no keys)   │
-│                 │   │  ┌──────────────────────┐  │   │                       │
-│ Image:          │   │  │  7 AI Foundry Agents  │  │   └───────────────────────┘
-│ buyercomp:latest│   │  │  ─────────────────── │  │
-└─────────────────┘   │  │  1. SKU Ranker        │  │   ┌───────────────────────┐
-                      │  │  2. Chase Advisor      │  │   │  M365 Copilot Agent   │
-                      │  │  3. RTV/MD Advisor     │  │   │  (Declarative Agent)  │
-                      │  │  4. Rollup Builder     │  │   │                       │
-                      │  │  5. Email Drafter      │  │   │  @BuyerCompanion      │
-                      │  │  6. Chat Assistant     │  │   │  in Teams / Outlook   │
-                      │  │  7. Inventory Analyst  │  │   │                       │
-                      │  └──────────────────────┘  │   └───────────────────────┘
-                      └────────────────────────────┘
+│ Azure Container │   │    Azure AI Foundry       │   │    Microsoft Entra ID │
+│ Registry (ACR)  │   │                           │   │                       │
+│                 │   │  Model: gpt-4o            │   │ DefaultAzureCredential│
+│ buyercompacr    │   │  Project: generaluse-5255 │   │  System Managed       │
+│ .azurecr.io     │   │                           │   │  Identity (no keys)   │
+│                 │   │  ┌──────────────────────┐ │   │                       │
+│ Image:          │   │  │  7 AI Foundry Agents │ │   └───────────────────────┘
+│ buyercomp:latest│   │  │  ─────────────────── │ │
+└─────────────────┘   │  │  1. SKU Ranker       │ │   ┌───────────────────────┐
+                      │  │  2. Chase Advisor    │ │   │  M365 Copilot Agent   │
+                      │  │  3. RTV/MD Advisor   │ │   │  (Declarative Agent)  │
+                      │  │  4. Rollup Builder   │ │   │                       │
+                      │  │  5. Email Drafter    │ │   │  @BuyerCompanion      │
+                      │  │  6. Chat Assistant   │ │   │  in Teams / Outlook   │
+                      │  │  7. Inventory Analyst│ │   │                       │
+                      │  └──────────────────────┘ │   └───────────────────────┘
+                      └───────────────────────────┘
 ```
 
 ### Data Flow
@@ -122,7 +122,7 @@ All powered by **gpt-4o on Azure AI Foundry** with **Entra ID authentication** (
 ```
 Vendor Excel     Upload      Ingestion &     Analysis        AI Drafting     Human Review
   (.xlsx)    ───────────>   Normalization  ───────────>     & Chat Q&A    ───────────>
-                                │                               │                │
+                                │                              │                │
                         ┌───────▼───────┐              ┌───────▼───────┐   ┌────▼─────┐
                         │ Validate cols │              │  gpt-4o       │   │ Approve  │
                         │ Normalize %   │              │  Email draft  │   │ Edit     │
@@ -641,7 +641,7 @@ These four items are honest gaps, but each requires you to make a product decisi
 
 | Item | Decision needed before implementing |
 |------|-------------------------------------|
-| **Async pipeline** (Celery / Azure Queue / Durable Functions) | Is single-user-per-tenant peak < 60 s acceptable, or do you need concurrent throughput for many users in the same tenant? Today the pipeline runs synchronously on the request worker — fine for ≤2 concurrent users on a B1 plan. |
+| **Async pipeline** (Celery / Azure Queue / Durable Functions) | Is single-user-per-tenant peak < 60 s acceptable, or do you need concurrent throughput for many users in the same tenant? Today the pipeline runs synchronously on the request worker - fine for ≤2 concurrent users on a B1 plan. |
 | **Multi-region DR** (geo-replicated Storage, Front Door, paired App Service) | What's the SLO target — 99.5% (single region is fine), 99.9%, or 99.95% (need geo-failover)? DR doubles infra cost. |
 | **Load-test artifacts** (k6 scripts, baseline RPS report) | What's the customer's expected concurrent user count and target RPS? Without this number, generated load tests are theatre. |
 | **Playwright E2E** (browser-based smoke tests in CI) | Are you willing to add ~5 min to every PR build for cross-browser coverage? Vitest unit tests are already in place. |
@@ -870,9 +870,9 @@ python cli.py "../Synthetic Merchant Excel Workbook_TESTcopy.xlsx" --verbose
 ### CLI Output
 
 The CLI produces files in `./output/`:
-- `Hercules_Action_Sheets_<timestamp>.xlsx` — per-subcategory action sheets
-- `ranked_data_<timestamp>.xlsx` — full analysis audit trail
-- `email_drafts_<timestamp>.json` — drafted communications
+- `Hercules_Action_Sheets_<timestamp>.xlsx` - per-subcategory action sheets
+- `ranked_data_<timestamp>.xlsx` - full analysis audit trail
+- `email_drafts_<timestamp>.json` - drafted communications
 
 ---
 
@@ -887,10 +887,10 @@ python -m pytest tests/ -v
 ```
 
 Coverage:
-- `tests/test_analysis.py` (8) — ranker, chase, RTV/markdown, rollup, action sheets
-- `tests/test_api.py` (17) — health/ready, upload validation (extension/magic bytes/size/path traversal), rate limit envelope, `X-Request-Id` echo, API key enforcement, `/api/v1/*` aliases, per-tenant isolation, tenant-id sanitization, LRU eviction, JSON log formatter
-- `tests/test_config.py` (4) — env-var defaults, AI flag detection
-- `tests/test_storage.py` (6) — local-vs-blob mode, save/get round-trips
+- `tests/test_analysis.py` (8) - ranker, chase, RTV/markdown, rollup, action sheets
+- `tests/test_api.py` (17) - health/ready, upload validation (extension/magic bytes/size/path traversal), rate limit envelope, `X-Request-Id` echo, API key enforcement, `/api/v1/*` aliases, per-tenant isolation, tenant-id sanitization, LRU eviction, JSON log formatter
+- `tests/test_config.py` (4) - env-var defaults, AI flag detection
+- `tests/test_storage.py` (6) - local-vs-blob mode, save/get round-trips
 
 **Frontend (Vitest + jsdom):**
 
