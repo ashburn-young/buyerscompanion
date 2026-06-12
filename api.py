@@ -76,12 +76,24 @@ logger = logging.getLogger(__name__)
 # Application Insights (optional — set APPLICATIONINSIGHTS_CONNECTION_STRING)
 _ai_conn = os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING")
 if _ai_conn:
+    _ai_handler = None
     try:
         from opencensus.ext.azure.log_exporter import AzureLogHandler
-        logger.addHandler(AzureLogHandler(connection_string=_ai_conn))
+        _ai_handler = AzureLogHandler(connection_string=_ai_conn)
+        # opencensus-ext-azure (deprecated) can leave Handler.lock unset on Python 3.13,
+        # which crashes logging with "NoneType object does not support the context manager protocol".
+        _ai_handler.createLock()
+        logger.addHandler(_ai_handler)
         logger.info("Application Insights logging enabled")
-    except ImportError:
-        logger.warning("opencensus-ext-azure not installed; App Insights disabled")
+    except Exception as _ai_err:  # noqa: BLE001 - never let telemetry setup crash the app
+        # Remove the (possibly broken) handler so it can't crash subsequent logging, and
+        # report via print to avoid routing this message through the bad handler.
+        if _ai_handler is not None:
+            try:
+                logger.removeHandler(_ai_handler)
+            except Exception:  # noqa: BLE001
+                pass
+        print(f"Application Insights logging disabled: {_ai_err}", flush=True)
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 VENDOR_NAME = os.environ.get("VENDOR_NAME", "Hercules")
