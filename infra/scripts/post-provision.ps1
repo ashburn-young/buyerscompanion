@@ -4,6 +4,10 @@
 
 $ErrorActionPreference = "Stop"
 
+# Force UTF-8 so 'az acr build' log streaming doesn't crash on Windows (cp1252 charmap)
+$env:PYTHONIOENCODING = "utf-8"
+$env:PYTHONUTF8 = "1"
+
 Write-Host "=== Post-Provision: Building and deploying container ===" -ForegroundColor Cyan
 
 # Read outputs from azd
@@ -15,13 +19,26 @@ Write-Host "ACR: $acrName"
 Write-Host "Resource Group: $rgName"
 Write-Host "App Service: $appName"
 
+# Build the frontend (Next.js static export) if not already present
+Write-Host "`n--- Building frontend (Next.js static export) ---"
+if (Test-Path "web") {
+    Push-Location "web"
+    if (-not (Test-Path "node_modules")) { npm install }
+    npx next build
+    if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Host "ERROR: frontend build failed" -ForegroundColor Red; exit 1 }
+    Pop-Location
+    if (Test-Path "static") { Remove-Item -Recurse -Force "static" }
+    Copy-Item -Recurse "web\out" "static"
+    Write-Host "Frontend built and copied to static/" -ForegroundColor Green
+}
+
 # Build the container in ACR (no local Docker needed)
 Write-Host "`n--- Building container in ACR (cloud build) ---"
 $buildContext = New-Item -ItemType Directory -Path "$env:TEMP\buyercomp-build-$(Get-Date -Format 'yyyyMMddHHmmss')" -Force
 
 # Copy only the files needed for the Docker build
 $filesToCopy = @("Dockerfile", "requirements.txt", "api.py", "auth.py", "config.py",
-    "ingestion.py", "orchestrator.py", "comms.py", "function_app.py", "host.json", "data.xlsx")
+    "ingestion.py", "orchestrator.py", "comms.py", "storage.py", "function_app.py", "host.json", "data.xlsx")
 foreach ($f in $filesToCopy) {
     if (Test-Path $f) { Copy-Item $f $buildContext }
 }
@@ -30,9 +47,12 @@ Copy-Item -Recurse "static" "$buildContext\static"
 
 Write-Host "Build context: $([math]::Round(((Get-ChildItem $buildContext -Recurse | Measure-Object Length -Sum).Sum / 1MB), 1))MB"
 
-az acr build --registry $acrName --image buyercomp:latest --file "$buildContext\Dockerfile" $buildContext
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "ERROR: ACR build failed" -ForegroundColor Red
+# Use --no-logs: queues + waits for the build but skips log streaming, which crashes
+# az/colorama on Windows (cp1252) under azd's captured pipe. Build runs fine server-side.
+az acr build --registry $acrName --image buyercomp:latest --no-logs --file "$buildContext\Dockerfile" $buildContext
+$acrExit = $LASTEXITCODE
+if ($acrExit -ne 0) {
+    Write-Host "ERROR: ACR build failed (exit $acrExit)" -ForegroundColor Red
     Remove-Item -Recurse -Force $buildContext
     exit 1
 }

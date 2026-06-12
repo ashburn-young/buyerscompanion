@@ -2,13 +2,10 @@
 name: buyer-companion-agent
 metadata:
   template: buyer-companion-agent@0.0.1
-services:
-  api:
-    project: .
-    language: python
-    host: containerapp
-    docker:
-      path: ./Dockerfile
+# NOTE: The container build + deploy to App Service is handled by the post-provision hook
+# (infra/scripts/post-provision.ps1), which builds the frontend, builds the image in ACR,
+# and restarts the web app. No azd-native 'services' deploy is used because the infra
+# targets Microsoft.Web/sites (App Service), not Container Apps.
 hooks:
   preprovision:
     windows:

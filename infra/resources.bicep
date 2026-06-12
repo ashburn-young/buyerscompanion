@@ -49,7 +49,7 @@ resource modelDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-
     model: {
       format: 'OpenAI'
       name: openaiModel
-      version: '2024-08-06'
+      version: '2024-11-20'
     }
   }
 }
@@ -169,18 +169,6 @@ resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
   }
 }
 
-// â”€â”€â”€ Redis Cache â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-resource redis 'Microsoft.Cache/redis@2024-03-01' = {
-  name: 'redis-${resourceToken}'
-  location: location
-  tags: tags
-  properties: {
-    sku: { name: 'Basic', family: 'C', capacity: 0 }
-    enableNonSslPort: false
-    minimumTlsVersion: '1.2'
-  }
-}
-
 // â”€â”€â”€ Key Vault â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
   name: take('kv-${resourceToken}', 24)
@@ -193,14 +181,6 @@ resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
     enableSoftDelete: true
     softDeleteRetentionInDays: 7
     publicNetworkAccess: 'Enabled'
-  }
-}
-
-resource redisSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
-  parent: keyVault
-  name: 'redis-connection'
-  properties: {
-    value: 'rediss://:${redis.listKeys().primaryKey}@${redis.properties.hostName}:${redis.properties.sslPort}'
   }
 }
 
@@ -237,7 +217,6 @@ resource appService 'Microsoft.Web/sites@2023-12-01' = {
           { name: 'OPENAI_MODEL', value: openaiModel }
           { name: 'VENDOR_NAME', value: 'Hercules' }
           { name: 'AZURE_STORAGE_ACCOUNT', value: storageAccount.name }
-          { name: 'REDIS_URL', value: '@Microsoft.KeyVault(SecretUri=${redisSecret.properties.secretUri})' }
           { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsights.properties.ConnectionString }
           { name: 'WEBSITE_CONTAINER_START_TIME_LIMIT', value: '300' }
           { name: 'SESSION_TTL_SECONDS', value: '3600' }
@@ -407,7 +386,6 @@ output appServiceName string = appService.name
 output aiServicesEndpoint string = aiServices.properties.endpoint
 output appUrl string = 'https://${appService.properties.defaultHostName}'
 output storageAccountName string = storageAccount.name
-output redisHostName string = redis.properties.hostName
 output appInsightsName string = appInsights.name
 output keyVaultName string = keyVault.name
 output easyAuthEnabled bool = deployEasyAuth
